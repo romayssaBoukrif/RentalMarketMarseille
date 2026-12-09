@@ -10,7 +10,8 @@ def test_load_default_config(monkeypatch):
     assert cfg.min_surface_m2 == 9.0
     assert cfg.max_surface_m2 == 350.0
     assert cfg.valid_arrondissements == tuple(range(1, 17))
-    assert cfg.request_timeout_sec > 0
+    assert cfg.city == "Marseille"
+    assert cfg.postal_code_prefix == "130"
     assert cfg.numeric_imputation_strategy == "median"
 
 
