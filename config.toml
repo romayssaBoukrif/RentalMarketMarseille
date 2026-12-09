@@ -14,9 +14,23 @@ analysis_ready = "marseille_analysis_ready.csv"
 
 [bounds]
 min_surface_m2 = 9.0
+max_surface_m2 = 500.0
+min_rent_eur = 250.0
+max_rent_eur = 10000.0
+min_price_per_m2 = 8.0
+max_price_per_m2 = 45.0
+max_rooms = 20
+max_charges_eur = 400.0
+max_charges_rent_ratio = 0.45
+max_deposit_rent_ratio = 2.2
+max_fees_per_m2 = 20.0
 valid_arrondissements = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
 
 [geography]
 city = "Marseille"
 postal_code_prefix = "130"
 city_postcode = "13000"
+
+[cleaning]
+cross_source_keys = ["zipcode", "price_total_eur", "surface_m2", "rooms"]
+text_trusted_sources = ["bienici", "pap"]
