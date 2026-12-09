@@ -106,12 +106,14 @@ def test_deduplicate_listings_keeps_most_complete_and_ties_deterministically(
                 source_site="pap",
                 listing_id="pap-99",
                 url="https://pap.fr/1",
+                price_total_eur=1350.0,
                 title="first-title",
             ),
             _base_row(
                 source_site="pap",
                 listing_id="pap-99",
                 url="https://pap.fr/2",
+                price_total_eur=1350.0,
                 title="second-title",
             ),
             # Cross-source candidate matching (zipcode, price_total_eur, surface_m2, rooms) with bienici row
