@@ -1,5 +1,6 @@
 # Project settings. Nothing here is secret, so this file is committed to Git.
-# The data folder can be overridden with the DATA_DIR environment variable.
+# Override the data folder with the DATA_DIR environment variable.
+
 [paths]
 data_dir = "data"
 scraping_subdir = "marseille_scraping_outputs"
@@ -12,6 +13,35 @@ paruvendu = "paruvendu.csv"
 merged = "marseille_merged.csv"
 analysis_ready = "marseille_analysis_ready.csv"
 
+[sources]
+bienici_url = "https://www.bienici.com/recherche/location/marseille-13000"
+pap_url = "https://www.pap.fr/annonce/locations-marseille-13-g439"
+paruvendu_url = "https://www.paruvendu.fr/immobilier/location/marseille-13/"
+
+[collection]
+max_pages_per_source = 50
+max_listings_per_source = 1000
+request_delay_min_sec = 1.5
+request_delay_max_sec = 3.5
+request_timeout_sec = 20.0
+max_retries = 3
+
 [bounds]
 min_surface_m2 = 9.0
+max_surface_m2 = 350.0
+min_rent_eur = 250.0
+max_rent_eur = 8000.0
+min_price_per_m2 = 5.0
+max_price_per_m2 = 80.0
 valid_arrondissements = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+
+[cleaning]
+dedup_subset = ["arrondissement", "surface_m2", "loyer_cc_eur", "pieces"]
+source_priority = ["bienici", "pap", "paruvendu"]
+drop_missing_target = true
+
+[imputation]
+numeric_strategy = "median"
+categorical_strategy = "most_frequent"
+group_by_arrondissement = true
+default_furnished = false
