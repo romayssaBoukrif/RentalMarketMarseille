@@ -15,3 +15,8 @@ analysis_ready = "marseille_analysis_ready.csv"
 [bounds]
 min_surface_m2 = 9.0
 valid_arrondissements = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+
+[geography]
+city = "Marseille"
+postal_code_prefix = "130"
+city_postcode = "13000"

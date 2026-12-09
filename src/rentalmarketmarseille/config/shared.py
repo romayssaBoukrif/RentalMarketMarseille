@@ -1,11 +1,11 @@
-"""Read project settings from config.toml (and the DATA_DIR environment variable)."""
+"""Shared project paths and settings."""
 
 import os
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config.toml"
 
 
@@ -46,5 +46,7 @@ def load_config(path: Path | None = None) -> Config:
         merged_path=cleaning_dir / raw["files"]["merged"],
         analysis_ready_path=cleaning_dir / raw["files"]["analysis_ready"],
         min_surface_m2=float(raw["bounds"]["min_surface_m2"]),
-        valid_arrondissements=tuple(int(a) for a in raw["bounds"]["valid_arrondissements"]),
+        valid_arrondissements=tuple(
+            int(a) for a in raw["bounds"]["valid_arrondissements"]
+        ),
     )
