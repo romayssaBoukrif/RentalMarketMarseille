@@ -5,6 +5,8 @@
 data_dir = "data"
 scraping_subdir = "marseille_scraping_outputs"
 cleaning_subdir = "marseille_cleaning_outputs"
+raw_subdir = "raw"
+processed_subdir = "processed"
 
 [files]
 bienici = "bienici.csv"
@@ -12,6 +14,23 @@ pap = "pap.csv"
 paruvendu = "paruvendu.csv"
 merged = "marseille_merged.csv"
 analysis_ready = "marseille_analysis_ready.csv"
+
+[ingestion]
+default_mode = "frozen"
+manifest_name = "metadata.json"
+
+[ingestion.scheduled]
+bienici = "frozen"
+pap = "frozen"
+paruvendu = "frozen"
+
+[ingestion.live_allowed]
+bienici = false
+pap = false
+paruvendu = false
+
+[ingestion.frozen_acquired_on]
+# Add a source = YYYY-MM-DD entry only for a documented historical date.
 
 [bounds]
 min_surface_m2 = 9.0
