@@ -21,21 +21,6 @@ class Config:
     analysis_ready_path: Path
     min_surface_m2: float
     valid_arrondissements: tuple[int, ...]
-    max_surface_m2: float = 350.0
-    min_rent_eur: float = 250.0
-    max_rent_eur: float = 8000.0
-    min_price_per_m2: float = 5.0
-    max_price_per_m2: float = 80.0
-    city: str = "Marseille"
-    postal_code_prefix: str = "130"
-    city_postcode: str = "13000"
-    dedup_subset: tuple[str, ...] = ("arrondissement", "surface_m2", "loyer_cc_eur", "pieces")
-    source_priority: tuple[str, ...] = ("bienici", "pap", "paruvendu")
-    drop_missing_target: bool = True
-    numeric_imputation_strategy: str = "median"
-    categorical_imputation_strategy: str = "most_frequent"
-    impute_by_arrondissement: bool = True
-    default_furnished: bool = False
 
 
 def load_config(path: Path | None = None) -> Config:
@@ -51,11 +36,6 @@ def load_config(path: Path | None = None) -> Config:
     scraping_dir = data_dir / raw["paths"]["scraping_subdir"]
     cleaning_dir = data_dir / raw["paths"]["cleaning_subdir"]
 
-    bounds = raw["bounds"]
-    geography = raw.get("geography", {})
-    cleaning = raw.get("cleaning", {})
-    imputation = raw.get("imputation", {})
-
     return Config(
         data_dir=data_dir,
         scraping_dir=scraping_dir,
@@ -65,25 +45,8 @@ def load_config(path: Path | None = None) -> Config:
         paruvendu_path=scraping_dir / raw["files"]["paruvendu"],
         merged_path=cleaning_dir / raw["files"]["merged"],
         analysis_ready_path=cleaning_dir / raw["files"]["analysis_ready"],
-        min_surface_m2=float(bounds["min_surface_m2"]),
-        valid_arrondissements=tuple(int(a) for a in bounds["valid_arrondissements"]),
-        max_surface_m2=float(bounds.get("max_surface_m2", 350.0)),
-        min_rent_eur=float(bounds.get("min_rent_eur", 250.0)),
-        max_rent_eur=float(bounds.get("max_rent_eur", 8000.0)),
-        min_price_per_m2=float(bounds.get("min_price_per_m2", 5.0)),
-        max_price_per_m2=float(bounds.get("max_price_per_m2", 80.0)),
-        city=str(geography.get("city", "Marseille")),
-        postal_code_prefix=str(geography.get("postal_code_prefix", "130")),
-        city_postcode=str(geography.get("city_postcode", "13000")),
-        dedup_subset=tuple(
-            cleaning.get("dedup_subset", ["arrondissement", "surface_m2", "loyer_cc_eur", "pieces"])
+        min_surface_m2=float(raw["bounds"]["min_surface_m2"]),
+        valid_arrondissements=tuple(
+            int(a) for a in raw["bounds"]["valid_arrondissements"]
         ),
-        source_priority=tuple(cleaning.get("source_priority", ["bienici", "pap", "paruvendu"])),
-        drop_missing_target=bool(cleaning.get("drop_missing_target", True)),
-        numeric_imputation_strategy=str(imputation.get("numeric_strategy", "median")),
-        categorical_imputation_strategy=str(
-            imputation.get("categorical_strategy", "most_frequent")
-        ),
-        impute_by_arrondissement=bool(imputation.get("group_by_arrondissement", True)),
-        default_furnished=bool(imputation.get("default_furnished", False)),
     )
