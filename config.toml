@@ -1,5 +1,6 @@
 # Project settings. Nothing here is secret, so this file is committed to Git.
 # The data folder can be overridden with the DATA_DIR environment variable.
+
 [paths]
 data_dir = "data"
 scraping_subdir = "marseille_scraping_outputs"
@@ -14,6 +15,16 @@ analysis_ready = "marseille_analysis_ready.csv"
 
 [bounds]
 min_surface_m2 = 9.0
+max_surface_m2 = 500.0
+min_rent_eur = 250.0
+max_rent_eur = 10000.0
+min_price_per_m2 = 8.0
+max_price_per_m2 = 45.0
+max_rooms = 20
+max_charges_eur = 400.0
+max_charges_rent_ratio = 0.45
+max_deposit_rent_ratio = 2.2
+max_fees_per_m2 = 20.0
 valid_arrondissements = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
 
 [geography]
@@ -58,3 +69,27 @@ room_bins = [0.0, 1.0, 2.0, 3.0]
 room_labels = ["Studio / T1", "T2", "T3", "T4+"]
 dpe_grades = ["A", "B", "C", "D", "E", "F", "G"]
 untrusted_text_sources = ["paruvendu"]
+
+[cleaning]
+cross_source_keys = ["zipcode", "price_total_eur", "surface_m2", "rooms"]
+text_trusted_sources = ["bienici", "pap"]
+
+[integration]
+commercial_types = [
+    "bureau",
+    "bureaux",
+    "commerce",
+    "commerces",
+    "local",
+    "locaux",
+    "atelier",
+    "garage",
+    "garages",
+    "parking",
+    "entrepot",
+    "entrepôt",
+    "boutique",
+    "terrain"
+]
+
+commercial_title_pattern = '^(?:à louer\s+|location\s+(?:de\s+)?|louer\s+)?(?:bureaux?\b|commerces?\b|(?:local|locaux)\b|atelier\b|garage\b|parking\b|entrep[oô]t\b|boutique\b|terrain\b)'
