@@ -420,7 +420,10 @@ def pv_collect_urls(
                 logger.warning("%s", exc)
                 if consecutive_failures >= settings.max_consecutive_failures:
                     raise ParuvenduCollectionError(
-                        f"Aborting ParuVendu URL collection after {consecutive_failures} consecutive failures"
+                        (
+                        f"Aborting ParuVendu URL collection after "
+                        f"{consecutive_failures} consecutive failures"
+                    )
                     ) from exc
                 break
 
@@ -487,7 +490,10 @@ def fetch_paruvendu(
                 logger.warning("%s", exc)
                 if consecutive_failures >= settings.max_consecutive_failures:
                     raise ParuvenduCollectionError(
-                        f"Incomplete ParuVendu run: aborted after {consecutive_failures} consecutive listing failures"
+                        (
+                        f"Incomplete ParuVendu run: aborted after "
+                        f"{consecutive_failures} consecutive listing failures"
+                    )
                     ) from exc
                 continue
 
