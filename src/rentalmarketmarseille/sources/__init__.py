@@ -1,1 +1,0 @@
-"""Rental listing collectors."""
