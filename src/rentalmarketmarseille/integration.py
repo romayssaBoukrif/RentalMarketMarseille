@@ -56,6 +56,7 @@ COLUMN_ALIASES = {
     "has_balcony": "has_balcony_terrace",
 }
 
+
 def standardize_columns(
     table: pd.DataFrame,
     site: str,
@@ -65,9 +66,7 @@ def standardize_columns(
         raise ValueError(f"Unknown source: {site}")
 
     if not table.columns.is_unique:
-        raise ValueError(
-            f"{site}: duplicate input column names"
-        )
+        raise ValueError(f"{site}: duplicate input column names")
 
     missing = {
         "price_total_eur",
@@ -75,84 +74,53 @@ def standardize_columns(
     } - set(table.columns)
 
     if missing:
-        raise ValueError(
-            f"{site}: missing core columns {sorted(missing)}"
-        )
+        raise ValueError(f"{site}: missing core columns {sorted(missing)}")
 
     result = table.copy()
 
     # Check the existing source provenance.
     if "source_site" in result:
+        labels = result["source_site"].astype("string").str.strip().str.casefold()
 
-        labels = (
-            result["source_site"]
-            .astype("string")
-            .str.strip()
-            .str.casefold()
+        labels = labels.str.replace("’", "'", regex=False).str.replace(
+            "'", "", regex=False
         )
 
-        labels = (
-            labels.str.replace("’", "'", regex=False)
-            .str.replace("'", "", regex=False)
-        )
-
-        if (
-            labels.notna()
-            & labels.ne("")
-            & labels.ne(site)
-        ).any():
-            raise ValueError(
-                f"{site}: conflicting source_site values"
-            )
+        if (labels.notna() & labels.ne("") & labels.ne(site)).any():
+            raise ValueError(f"{site}: conflicting source_site values")
 
     # Harmonize current and historical column names.
     for old, new in COLUMN_ALIASES.items():
-
         if old not in result:
             continue
 
         if new not in result:
-            result = result.rename(
-                columns={old: new}
-            )
+            result = result.rename(columns={old: new})
             continue
 
         left = result[new].astype("string")
         right = result[old].astype("string")
 
-        if (
-            left.notna()
-            & right.notna()
-            & left.ne(right)
-        ).any():
-            raise ValueError(
-                f"{site}: conflicting values in {old} and {new}"
-            )
+        if (left.notna() & right.notna() & left.ne(right)).any():
+            raise ValueError(f"{site}: conflicting values in {old} and {new}")
 
         result[new] = left.combine_first(right)
         result = result.drop(columns=old)
 
     # Align columns and preserve missing information.
-    result = result.reindex(
-        columns=COMMON_COLUMNS
-    ).copy()
+    result = result.reindex(columns=COMMON_COLUMNS).copy()
 
     result["source_site"] = site
 
     # Normalize column types.
     for column in COMMON_COLUMNS:
-
         if column in NUMERIC_COLUMNS:
-
             numeric = pd.to_numeric(
                 result[column],
                 errors="coerce",
             )
 
-            invalid = (
-                result[column].notna()
-                & numeric.isna()
-            )
+            invalid = result[column].notna() & numeric.isna()
 
             if invalid.any():
                 logger.warning(
@@ -162,14 +130,10 @@ def standardize_columns(
                     column,
                 )
 
-            result[column] = numeric.astype(
-                "float64"
-            )
+            result[column] = numeric.astype("float64")
 
         else:
-            result[column] = result[column].astype(
-                "string"
-            )
+            result[column] = result[column].astype("string")
 
     return result
 
@@ -179,32 +143,16 @@ def exclude_commercial(
     settings: IntegrationSettings,
 ) -> pd.DataFrame:
 
-    categories = {
-        value.strip().casefold()
-        for value in settings.commercial_types
-    }
+    categories = {value.strip().casefold() for value in settings.commercial_types}
 
-    category = (
-        table["property_type"]
-        .fillna("")
-        .str.strip()
-        .str.casefold()
-    )
+    category = table["property_type"].fillna("").str.strip().str.casefold()
 
-    title = (
-        table["title"]
-        .fillna("")
-        .str.strip()
-        .str.casefold()
-    )
+    title = table["title"].fillna("").str.strip().str.casefold()
 
-    unwanted = (
-        category.isin(categories)
-        | title.str.contains(
-            settings.commercial_title_pattern,
-            regex=True,
-            na=False,
-        )
+    unwanted = category.isin(categories) | title.str.contains(
+        settings.commercial_title_pattern,
+        regex=True,
+        na=False,
     )
 
     logger.info(
@@ -225,22 +173,13 @@ def correct_pap_charges(
     charges = result["charges_eur"]
     rent = result["price_total_eur"]
 
-    suspect = (
-        result["source_site"].eq("pap")
-        & (
-            charges.lt(0)
-            | charges.gt(
-                settings.max_charges_eur
-            )
-            | charges.ge(
-                settings.max_charges_rent_ratio * rent
-            )
-        )
+    suspect = result["source_site"].eq("pap") & (
+        charges.lt(0)
+        | charges.gt(settings.max_charges_eur)
+        | charges.ge(settings.max_charges_rent_ratio * rent)
     )
 
-    result.loc[
-        suspect, "charges_eur"
-    ] = float("nan")
+    result.loc[suspect, "charges_eur"] = float("nan")
 
     logger.info(
         "Marked %d PAP charge values as missing",
@@ -248,6 +187,7 @@ def correct_pap_charges(
     )
 
     return result
+
 
 def integrate_sources(
     bienici_df: pd.DataFrame,
@@ -263,7 +203,6 @@ def integrate_sources(
         (bienici_df, pap_df, paruvendu_df),
         strict=True,
     ):
-
         standardized = standardize_columns(
             table,
             site,
@@ -300,4 +239,3 @@ def integrate_sources(
     )
 
     return integrated
-

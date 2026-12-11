@@ -26,60 +26,42 @@ class IntegrationSettings:
                 for value in self.commercial_types
             )
         ):
-            raise ValueError(
-                "commercial_types must contain non-empty strings"
-            )
+            raise ValueError("commercial_types must contain non-empty strings")
 
         if (
             not isinstance(self.commercial_title_pattern, str)
             or not self.commercial_title_pattern.strip()
         ):
-            raise ValueError(
-                "commercial_title_pattern must be non-empty"
-            )
+            raise ValueError("commercial_title_pattern must be non-empty")
 
         try:
-            pattern = re.compile(
-                self.commercial_title_pattern
-            )
+            pattern = re.compile(self.commercial_title_pattern)
         except re.error as exc:
-            raise ValueError(
-                "Invalid commercial_title_pattern"
-            ) from exc
+            raise ValueError("Invalid commercial_title_pattern") from exc
 
         if pattern.groups:
-            raise ValueError(
-                "commercial_title_pattern must use noncapturing groups"
-            )
+            raise ValueError("commercial_title_pattern must use noncapturing groups")
 
         if (
             type(self.max_charges_eur) not in (int, float)
             or not math.isfinite(self.max_charges_eur)
             or self.max_charges_eur <= 0
         ):
-            raise ValueError(
-                "max_charges_eur must be positive and finite"
-            )
+            raise ValueError("max_charges_eur must be positive and finite")
 
         if (
             type(self.max_charges_rent_ratio) not in (int, float)
             or not math.isfinite(self.max_charges_rent_ratio)
             or not 0 < self.max_charges_rent_ratio <= 1
         ):
-            raise ValueError(
-                "max_charges_rent_ratio must be in (0, 1]"
-            )
+            raise ValueError("max_charges_rent_ratio must be in (0, 1]")
 
 
 def load_integration_config(
     path: Path | None = None,
 ) -> IntegrationSettings:
 
-    path = (
-        shared.DEFAULT_CONFIG_PATH
-        if path is None
-        else shared.PROJECT_ROOT / path
-    )
+    path = shared.DEFAULT_CONFIG_PATH if path is None else shared.PROJECT_ROOT / path
 
     values = _read_fields(
         path,
@@ -96,12 +78,8 @@ def load_integration_config(
     )
 
     if not isinstance(values["commercial_types"], list):
-        raise TypeError(
-            "commercial_types must be a TOML array"
-        )
+        raise TypeError("commercial_types must be a TOML array")
 
-    values["commercial_types"] = tuple(
-        values["commercial_types"]
-    )
+    values["commercial_types"] = tuple(values["commercial_types"])
 
     return IntegrationSettings(**values)
