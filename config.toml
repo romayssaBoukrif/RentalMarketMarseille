@@ -1,5 +1,6 @@
 # Project settings. Nothing here is secret, so this file is committed to Git.
 # The data folder can be overridden with the DATA_DIR environment variable.
+
 [paths]
 data_dir = "data"
 scraping_subdir = "marseille_scraping_outputs"
@@ -34,3 +35,23 @@ city_postcode = "13000"
 [cleaning]
 cross_source_keys = ["zipcode", "price_total_eur", "surface_m2", "rooms"]
 text_trusted_sources = ["bienici", "pap"]
+
+[integration]
+commercial_types = [
+    "bureau",
+    "bureaux",
+    "commerce",
+    "commerces",
+    "local",
+    "locaux",
+    "atelier",
+    "garage",
+    "garages",
+    "parking",
+    "entrepot",
+    "entrepôt",
+    "boutique",
+    "terrain"
+]
+
+commercial_title_pattern = '^(?:à louer\s+|location\s+(?:de\s+)?|louer\s+)?(?:bureaux?\b|commerces?\b|(?:local|locaux)\b|atelier\b|garage\b|parking\b|entrep[oô]t\b|boutique\b|terrain\b)'
