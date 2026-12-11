@@ -32,6 +32,44 @@ city = "Marseille"
 postal_code_prefix = "130"
 city_postcode = "13000"
 
+[geography.reference]
+name = "Vieux-Port"
+latitude = 43.2951
+longitude = 5.3744
+earth_radius_km = 6371.0
+
+[geography.bounds]
+lat_min = 43.15
+lat_max = 43.43
+lon_min = 5.25
+lon_max = 5.65
+
+[geography.zones]
+"1. Littoral sud (7e, 8e)" = [7, 8]
+"2. Sud et Est (6e, 9e, 12e)" = [6, 9, 12]
+"3. Centre et Timone (1er, 4e, 5e)" = [1, 4, 5]
+"4. Euromed et Est (2e, 10e, 11e, 13e)" = [2, 10, 11, 13]
+"5. Nord et 3e (3e, 14e, 15e, 16e)" = [3, 14, 15, 16]
+
+[imputation]
+default_method = "random_forest"
+random_seed = 42
+cv_splits = 5
+min_train_rows = 10
+min_zipcode_samples = 5
+rf_n_estimators = 100
+rf_min_samples_leaf = 3
+max_charges_eur = 400.0
+max_charges_share = 0.45
+numeric_features = ["surface_m2", "price_total_eur", "rooms"]
+categorical_features = ["zipcode", "source_site"]
+
+[features]
+room_bins = [0.0, 1.0, 2.0, 3.0]
+room_labels = ["Studio / T1", "T2", "T3", "T4+"]
+dpe_grades = ["A", "B", "C", "D", "E", "F", "G"]
+untrusted_text_sources = ["paruvendu"]
+
 [cleaning]
 cross_source_keys = ["zipcode", "price_total_eur", "surface_m2", "rooms"]
 text_trusted_sources = ["bienici", "pap"]
