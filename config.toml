@@ -1,5 +1,6 @@
 # Project settings. Nothing here is secret, so this file is committed to Git.
 # The data folder can be overridden with the DATA_DIR environment variable.
+
 [paths]
 data_dir = "data"
 scraping_subdir = "marseille_scraping_outputs"
@@ -14,9 +15,31 @@ analysis_ready = "marseille_analysis_ready.csv"
 
 [bounds]
 min_surface_m2 = 9.0
+max_charges_eur = 400.0
+max_charges_rent_ratio = 0.45
 valid_arrondissements = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
 
 [geography]
 city = "Marseille"
 postal_code_prefix = "130"
 city_postcode = "13000"
+
+[integration]
+commercial_types = [
+    "bureau",
+    "bureaux",
+    "commerce",
+    "commerces",
+    "local",
+    "locaux",
+    "atelier",
+    "garage",
+    "garages",
+    "parking",
+    "entrepot",
+    "entrepôt",
+    "boutique",
+    "terrain"
+]
+
+commercial_title_pattern = '^(?:à louer\s+|location\s+(?:de\s+)?|louer\s+)?(?:bureaux?\b|commerces?\b|(?:local|locaux)\b|atelier\b|garage\b|parking\b|entrep[oô]t\b|boutique\b|terrain\b)'
