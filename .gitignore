@@ -1,0 +1,37 @@
+# Environments & secrets
+.venv/
+venv/
+.env
+.env.*
+*.pem
+*.key
+
+# Python & tooling caches
+__pycache__/
+*.py[cod]
+*.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+
+# Jupyter checkpoints
+.ipynb_checkpoints/
+*/.ipynb_checkpoints/
+
+# Generated pipeline & MLflow outputs (keep reference CSVs explicitly tracked)
+data/raw/
+data/processed/
+data/interim/
+mlruns/
+mlflow.db
+*.sqlite
+*.db
+
+# OS & editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
