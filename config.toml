@@ -1,5 +1,6 @@
 # Project settings. Nothing here is secret, so this file is committed to Git.
 # The data folder can be overridden with the DATA_DIR environment variable.
+
 [paths]
 data_dir = "data"
 scraping_subdir = "marseille_scraping_outputs"
@@ -14,9 +15,25 @@ analysis_ready = "marseille_analysis_ready.csv"
 
 [bounds]
 min_surface_m2 = 9.0
+max_surface_m2 = 350.0
+min_rent_eur = 250.0
+max_rent_eur = 8000.0
+min_price_per_m2 = 5.0
+max_price_per_m2 = 80.0
 valid_arrondissements = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
 
 [geography]
 city = "Marseille"
 postal_code_prefix = "130"
 city_postcode = "13000"
+
+[cleaning]
+dedup_subset = ["arrondissement", "surface_m2", "loyer_cc_eur", "pieces"]
+source_priority = ["bienici", "pap", "paruvendu"]
+drop_missing_target = true
+
+[imputation]
+numeric_strategy = "median"
+categorical_strategy = "most_frequent"
+group_by_arrondissement = true
+default_furnished = false
