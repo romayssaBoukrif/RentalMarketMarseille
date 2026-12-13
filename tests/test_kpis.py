@@ -255,3 +255,16 @@ def test_adjusted_zone_ancova_returns_positive_estimates_and_cis() -> None:
     assert (preds["adjusted_rent_eur"] > 0).all()
     assert (preds["ci_95_lower_eur"] <= preds["adjusted_rent_eur"]).all()
     assert (preds["adjusted_rent_eur"] <= preds["ci_95_upper_eur"]).all()
+
+
+def test_empty_dataframe_and_negative_budget_edge_cases() -> None:
+    """Verify empty inputs return undefined shares and negative budgets are rejected."""
+    empty = pd.DataFrame(columns=["price_total_eur", "surface_m2", "price_per_m2"])
+    headline = compute_headline_kpis(empty, budget_eur=800.0)
+    assert headline.listing_count == 0
+    assert headline.eligible_budget_count == 0
+    assert headline.affordable_count == 0
+    assert np.isnan(headline.median_rent_eur)
+    assert np.isnan(headline.affordability_pct)
+    with pytest.raises(ValueError, match="budget_eur"):
+        compute_headline_kpis(empty, budget_eur=-1.0)
