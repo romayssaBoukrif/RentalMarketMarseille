@@ -255,3 +255,8 @@ def test_adjusted_zone_ancova_returns_positive_estimates_and_cis() -> None:
     assert (preds["adjusted_rent_eur"] > 0).all()
     assert (preds["ci_95_lower_eur"] <= preds["adjusted_rent_eur"]).all()
     assert (preds["adjusted_rent_eur"] <= preds["ci_95_upper_eur"]).all()
+
+
+def test_ci_red_green_safety_check() -> None:
+    # Deliberate failing assertion for TP3 #19 red-then-green PR safety check
+    assert 1 == 2, 'Deliberate failure to verify GitHub Actions PR red check (#19)'
