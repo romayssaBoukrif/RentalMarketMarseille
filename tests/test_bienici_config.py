@@ -185,10 +185,6 @@ def test_loaded_configuration_controls_offline_collection(config_files, monkeypa
     monkeypatch.setattr(time, "sleep", sleep)
     session.get.return_value.json.side_effect = [
         [
-            {"name": "Marseille", "zoneIds": ["wrong-city"]},
-            {"postalCode": "69000", "zoneIds": ["city"]},
-        ],
-        [
             {"postalCode": "69003", "zoneIds": ["wrong-district"]},
             {"name": "Lyon 69001", "zoneIds": ["first"]},
         ],
@@ -200,9 +196,8 @@ def test_loaded_configuration_controls_offline_collection(config_files, monkeypa
     frame = fetch_bienici(settings, session=session)
 
     assert frame["id"].tolist() == ["a", "b", "c"]
-    zone_calls = session.get.call_args_list[:3]
+    zone_calls = session.get.call_args_list[:2]
     assert [request.kwargs["params"]["q"] for request in zone_calls] == [
-        "Lyon",
         "Lyon 69001",
         "Lyon 69003",
     ]
@@ -210,7 +205,7 @@ def test_loaded_configuration_controls_offline_collection(config_files, monkeypa
         assert request.args == ("https://example.test/areas",)
         assert request.kwargs["timeout"] == 4
     for request, (offset, size) in zip(
-        session.get.call_args_list[3:], [(0, 2), (2, 1)], strict=True
+        session.get.call_args_list[2:], [(0, 2), (2, 1)], strict=True
     ):
         assert request.args == ("https://example.test/listings",)
         assert request.kwargs["timeout"] == 7
@@ -220,7 +215,7 @@ def test_loaded_configuration_controls_offline_collection(config_files, monkeypa
             "filterType": "buy",
             "propertyType": ["house"],
             "onTheMarket": [False],
-            "zoneIdsByTypes": {"zoneIds": ["city", "first", "third"]},
+            "zoneIdsByTypes": {"zoneIds": ["first", "third"]},
         }
     sleep.assert_any_call(0.125)
     sleep.assert_any_call(0.75)

@@ -298,7 +298,8 @@ def normalize_amenities_and_infer_parking(
 
     for col in AMENITY_COLUMNS:
         if col in result.columns:
-            result[col] = result[col].apply(normalize_yes_no)
+            # Keep all-missing amenity columns writable with Arrow-backed pandas.
+            result[col] = result[col].apply(normalize_yes_no).astype("string")
 
     if "has_parking" in result.columns and "raw_text" in result.columns:
         safe_sites = (

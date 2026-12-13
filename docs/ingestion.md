@@ -15,15 +15,13 @@ for source, frame in result.frames.items():
 | Mode | Policy |
 |---|---|
 | `frozen` | Default. Read all three configured CSVs locally. |
-| `live` | Request all three collectors. Preflight rejects unauthorized sources and sources without a complete-or-error contract. |
+| `live` | Request all three collectors. Preflight requires explicit authorization for every source. |
 | `scheduled` | Read a per-source `frozen` or `live` policy from `[ingestion.scheduled]`. A live choice also requires `[ingestion.live_allowed]` to be true for that source. |
 
 All sources default to frozen and unauthorized for live acquisition. Maintainers
 must verify the source's access conditions before enabling live access.
-ParuVendu currently skips some failed listing requests without reporting which
-records were omitted in the returned frame. Its live publication is disabled
-until the collector can establish completeness. For now an authorized mixed
-run can use live Bienici or PAP and frozen ParuVendu. A collector or storage
+ParuVendu raises if a search or selected listing request fails, including
+failures below its consecutive-failure threshold. A collector or storage
 failure raises `IngestionError`, preserves the underlying cause where applicable,
 and produces no successful batch or fallback data.
 

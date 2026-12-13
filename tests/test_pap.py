@@ -441,6 +441,24 @@ def test_owned_browser_configuration_and_cleanup_on_success(settings, browser_ru
     manager.__exit__.assert_called_once()
 
 
+def test_missing_chromium_reports_install_command_and_original_error(
+    settings, browser_runtime
+):
+    manager, chromium, _, _ = browser_runtime
+    failure = PlaywrightError("Executable doesn't exist at the expected cache path")
+    chromium.launch.side_effect = failure
+
+    with pytest.raises(
+        pap.PapCollectionError, match="uv run playwright install chromium"
+    ) as caught:
+        pap.fetch_pap(settings)
+
+    assert caught.value.__cause__ is failure
+    assert "launching Chromium" in str(caught.value)
+    assert "Executable doesn't exist" in str(caught.value)
+    manager.__exit__.assert_called_once()
+
+
 @pytest.mark.parametrize("stage", ["launch", "context", "page", "navigation"])
 def test_owned_browser_resources_closed_on_failure(settings, browser_runtime, stage):
     manager, chromium, browser, context = browser_runtime

@@ -324,10 +324,13 @@ def fetch_pap(settings: PapSettings, *, page: Page | None = None) -> pd.DataFram
         with ExitStack() as stack:
             if page is None:
                 logger.info("Starting Chromium (headless=%s)", settings.headless)
+                operation = "starting Playwright"
                 try:
                     playwright = stack.enter_context(sync_playwright())
+                    operation = "launching Chromium"
                     browser = playwright.chromium.launch(headless=settings.headless)
                     stack.callback(browser.close)
+                    operation = "creating the browser context"
                     context = browser.new_context(
                         viewport={
                             "width": settings.viewport_width,
@@ -335,10 +338,15 @@ def fetch_pap(settings: PapSettings, *, page: Page | None = None) -> pd.DataFram
                         }
                     )
                     stack.callback(context.close)
+                    operation = "opening the browser page"
                     page = context.new_page()
                 except (PlaywrightError, OSError, RuntimeError) as exc:
+                    detail = next(iter(str(exc).splitlines()), type(exc).__name__)
                     raise PapCollectionError(
-                        "Could not initialize Chromium for PAP"
+                        f"Could not initialize Chromium for PAP while {operation}: "
+                        f"{type(exc).__name__}: {detail}. "
+                        "Check the project Python environment and run "
+                        "`uv run playwright install chromium` if browser binaries are missing."
                     ) from exc
             started = datetime.now(UTC)
             urls = collect_pap_listing_urls(page, settings)

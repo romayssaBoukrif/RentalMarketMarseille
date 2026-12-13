@@ -84,6 +84,10 @@ PARUVENDU_COLUMNS = [
 class ParuvenduCollectionError(RuntimeError):
     """Raised when ParuVendu requests fail or return unusable/incomplete data."""
 
+    def __init__(self, message: str, *, http_status: int | None = None) -> None:
+        super().__init__(message)
+        self.http_status = http_status
+
 
 class ParuvenduAccessBlockedError(ParuvenduCollectionError):
     """Raised when ParuVendu serves an anti-bot challenge or blocks access (HTTP 403/429)."""
@@ -371,7 +375,8 @@ def pv_fetch_soup(
         response = session.get(url, timeout=settings.request_timeout, headers=headers)
         if response.status_code in (403, 429):
             raise ParuvenduAccessBlockedError(
-                f"{context}: access restricted (HTTP {response.status_code}) at {url}"
+                f"{context}: access restricted (HTTP {response.status_code})",
+                http_status=response.status_code,
             )
         response.raise_for_status()
     except ParuvenduAccessBlockedError:
@@ -380,16 +385,25 @@ def pv_fetch_soup(
         detail = type(exc).__name__
         if exc.response is not None:
             detail = f"HTTP {exc.response.status_code}"
+        elif isinstance(exc, requests.Timeout):
+            detail = f"{detail}, configured timeout {settings.request_timeout:g}s"
+        elif isinstance(
+            exc, (requests.exceptions.InvalidURL, requests.exceptions.MissingSchema)
+        ):
+            detail = f"{detail}, check the configured URL or listing link"
+        http_status = (
+            exc.response.status_code
+            if isinstance(exc, requests.HTTPError) and exc.response is not None
+            else None
+        )
         raise ParuvenduCollectionError(
-            f"{context}: request failed ({detail}) at {url}"
+            f"{context}: request failed ({detail})", http_status=http_status
         ) from exc
 
     soup = BeautifulSoup(response.text, "html.parser")
     page_title = soup.title.get_text(" ", strip=True).lower() if soup.title else ""
     if any(token in page_title for token in CHALLENGE_TITLE_TOKENS):
-        raise ParuvenduAccessBlockedError(
-            f"{context}: anti-bot challenge page ('{page_title}') at {url}"
-        )
+        raise ParuvenduAccessBlockedError(f"{context}: anti-bot challenge page")
     return soup
 
 
@@ -399,8 +413,10 @@ def pv_collect_urls(
     """Collect unique rental apartment and house URLs across configured arrondissements."""
     unique: set[str] = set()
     consecutive_failures = 0
+    missed_searches: list[ParuvenduCollectionError] = []
 
     for postcode in settings.arrondissement_postcodes:
+        district_urls: set[str] = set()
         for page_number in range(1, settings.pages_per_arrondissement + 1):
             search_url = settings.search_url_template.format(
                 postcode=postcode, page=page_number
@@ -416,6 +432,12 @@ def pv_collect_urls(
             except ParuvenduAccessBlockedError:
                 raise
             except ParuvenduCollectionError as exc:
+                if page_number >= 2 and exc.http_status == 404:
+                    logger.info(
+                        "End of pagination for %s at page %d", postcode, page_number
+                    )
+                    break
+                missed_searches.append(exc)
                 consecutive_failures += 1
                 logger.warning("%s", exc)
                 if consecutive_failures >= settings.max_consecutive_failures:
@@ -425,31 +447,54 @@ def pv_collect_urls(
                 break
 
             consecutive_failures = 0
-            before = len(unique)
+            page_urls = set()
             for tag in soup.find_all("a", href=True):
                 candidate = urljoin(settings.base_url, str(tag["href"]))
                 parsed = urlparse(candidate)
                 if parsed.netloc not in settings.allowed_hosts:
                     continue
                 if parsed.path.startswith(settings.listing_path_prefixes):
-                    unique.add(candidate.split("?", 1)[0].split("#", 1)[0])
+                    page_urls.add(candidate.split("?", 1)[0].split("#", 1)[0])
 
-            added = len(unique) - before
+            if not page_urls:
+                text_nodes = {
+                    normalized(text).rstrip(".!") for text in soup.stripped_strings
+                }
+                if text_nodes & {
+                    "aucune annonce",
+                    "aucun resultat",
+                    "aucune annonce trouvee",
+                }:
+                    break
+                raise ParuvenduCollectionError(
+                    f"Incomplete ParuVendu search: no listing links or empty-results notice "
+                    f"for postcode {postcode}, page {page_number}"
+                )
+            added = len(page_urls - unique)
             logger.info("New listing URLs on %s p.%d: %d", postcode, page_number, added)
-            if added == 0:
+            if page_urls <= district_urls:
                 break
+            district_urls.update(page_urls)
+            unique.update(page_urls)
             if settings.max_ads is not None and len(unique) >= settings.max_ads:
-                return sorted(unique)[: settings.max_ads]
+                break
             if settings.search_delay > 0:
                 time.sleep(settings.search_delay)
+        if settings.max_ads is not None and len(unique) >= settings.max_ads:
+            break
 
-    return sorted(unique)
+    if missed_searches:
+        raise ParuvenduCollectionError(
+            f"Incomplete ParuVendu search: {len(missed_searches)} failed search request(s); "
+            f"first failure: {missed_searches[0]}"
+        ) from missed_searches[0]
+    return sorted(unique)[: settings.max_ads]
 
 
 def fetch_paruvendu(
     settings: ParuvenduSettings, *, session: requests.Session | None = None
 ) -> pd.DataFrame:
-    """Collect, parse, and validate ParuVendu rental listings into a DataFrame.
+    """Return all selected ParuVendu listings or raise on incomplete collection.
 
     Creates and closes an HTTP session if none is supplied; leaves a caller-provided
     session open so tests can inject a mock session.
@@ -468,11 +513,10 @@ def fetch_paruvendu(
         selected = urls if settings.max_ads is None else urls[: settings.max_ads]
         records: list[dict[str, Any]] = []
         consecutive_failures = 0
+        missed_listings: list[ParuvenduCollectionError] = []
 
         for index, url in enumerate(selected, start=1):
-            logger.info(
-                "Fetching ParuVendu listing %d/%d: %s", index, len(selected), url
-            )
+            logger.info("Fetching ParuVendu listing %d/%d", index, len(selected))
             try:
                 soup = pv_fetch_soup(
                     client,
@@ -483,30 +527,41 @@ def fetch_paruvendu(
             except ParuvenduAccessBlockedError:
                 raise
             except ParuvenduCollectionError as exc:
+                missed_listings.append(exc)
                 consecutive_failures += 1
                 logger.warning("%s", exc)
                 if consecutive_failures >= settings.max_consecutive_failures:
                     raise ParuvenduCollectionError(
                         f"Incomplete ParuVendu run: aborted after {consecutive_failures} consecutive listing failures"
                     ) from exc
-                continue
-
-            consecutive_failures = 0
-            record = extract_listing_details(soup)
-            record["source_site"] = "ParuVendu"
-            record["url"] = url
-            record["property_type"] = (
-                "maison" if "/location/maison/" in url else "appartement"
-            )
-            # Preserve raw page text (including leading navigation menu text) up to max_chars.
-            record["raw_text"] = soup.get_text(" ", strip=True)[
-                : settings.raw_text_max_chars
-            ]
-            records.append(record)
+            else:
+                consecutive_failures = 0
+                try:
+                    record = extract_listing_details(soup)
+                except (TypeError, ValueError) as exc:
+                    raise ParuvenduCollectionError(
+                        f"Incomplete ParuVendu run: listing {index}/{len(selected)} "
+                        f"could not be parsed ({type(exc).__name__})"
+                    ) from exc
+                record["source_site"] = "ParuVendu"
+                record["url"] = url
+                record["property_type"] = (
+                    "maison" if "/location/maison/" in url else "appartement"
+                )
+                # Preserve raw page text (including leading navigation menu text) up to max_chars.
+                record["raw_text"] = soup.get_text(" ", strip=True)[
+                    : settings.raw_text_max_chars
+                ]
+                records.append(record)
 
             if settings.detail_delay > 0 and index < len(selected):
                 time.sleep(settings.detail_delay)
 
+    if missed_listings:
+        raise ParuvenduCollectionError(
+            f"Incomplete ParuVendu run: {len(missed_listings)} of {len(selected)} "
+            f"selected listings failed; first failure: {missed_listings[0]}"
+        ) from missed_listings[0]
     if not records:
         raise ParuvenduCollectionError(
             "ParuVendu collection returned zero usable listing records"
@@ -516,9 +571,11 @@ def fetch_paruvendu(
     fields = frame.drop(
         columns=["source_site", "url", "property_type", "raw_text"]
     ).replace(r"^\s*$", None, regex=True)
-    if fields.isna().all(axis="columns").any():
+    unusable = fields.isna().all(axis="columns")
+    if unusable.any():
         raise ParuvenduCollectionError(
-            "ParuVendu collection produced a record with no extracted property fields"
+            f"Incomplete ParuVendu run: {int(unusable.sum())} of {len(selected)} "
+            "selected listings have no extracted property fields"
         )
 
     logger.info("Completed ParuVendu collection with %d rows", len(frame))

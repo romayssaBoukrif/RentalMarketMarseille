@@ -1,6 +1,7 @@
 """Load and validate settings for the Bienici collector."""
 
 import math
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -28,8 +29,11 @@ class BieniciSettings:
     filter_type: str
     property_types: tuple[str, ...]
     on_the_market: bool
+    city_wide_only: bool = False
 
     def __post_init__(self) -> None:
+        if type(self.city_wide_only) is not bool:
+            raise ValueError("bienici_city_wide_only must be boolean")
         for name in ("suggest_url", "ads_url"):
             url = getattr(self, name)
             parts = urlsplit(url) if isinstance(url, str) else None
@@ -123,6 +127,10 @@ def load_bienici_config(
             },
         )
     )
+    with shared_path.open("rb") as file:
+        values["city_wide_only"] = tomllib.load(file)["geography"].get(
+            "bienici_city_wide_only", False
+        )
     for key in ("valid_arrondissements", "property_types"):
         if not isinstance(values[key], list):
             raise TypeError(f"{key} must be a TOML array")

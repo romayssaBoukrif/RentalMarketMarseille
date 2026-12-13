@@ -20,17 +20,21 @@ default_mode = "frozen"
 manifest_name = "metadata.json"
 
 [ingestion.scheduled]
-bienici = "frozen"
+bienici = "live"
 pap = "frozen"
-paruvendu = "frozen"
+paruvendu = "live"
 
 [ingestion.live_allowed]
-bienici = false
+bienici = true
 pap = false
-paruvendu = false
+paruvendu = true
 
 [ingestion.frozen_acquired_on]
 # Add a source = YYYY-MM-DD entry only for a documented historical date.
+
+[pipeline]
+output_filename = "marseille_analysis_ready.parquet"
+metadata_filename = "metadata.json"
 
 [bounds]
 min_surface_m2 = 9.0

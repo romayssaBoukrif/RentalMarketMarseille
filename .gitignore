@@ -25,6 +25,9 @@ build/
 data/raw/
 data/processed/
 data/interim/
+/data/published/*
+!/data/published/marseille_analysis_ready.parquet
+!/data/published/metadata.json
 mlruns/
 mlflow.db
 *.sqlite

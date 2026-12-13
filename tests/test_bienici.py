@@ -98,7 +98,7 @@ def response(payload):
 
 def zone_responses(settings):
     city = {"name": settings.city, "zoneIds": ["zone-13"]}
-    return [response([city])] + [
+    return [
         response([{**city, "postalCode": f"{settings.postal_code_prefix}{i:02d}"}])
         for i in settings.valid_arrondissements
     ]
@@ -250,25 +250,35 @@ def test_invalid_settings(settings, field, value):
         replace(settings, **{field: value})
 
 
-def test_discovers_city_and_all_arrondissements_in_order(session, offline, settings):
-    queries = ["Marseille"] + [f"Marseille 130{i:02d}" for i in range(1, 17)]
+def test_discovers_all_arrondissements_in_order(session, offline, settings):
+    queries = [f"Marseille 130{i:02d}" for i in range(1, 17)]
     session.get.side_effect = [
         response(
             [
                 {"name": "Lyon", "zoneIds": ["wrong-city"]},
-                {"postalCode": 13001, "zoneIds": ["shared", 13, "shared"]},
-                {"name": "Marseille", "zoneIds": ["later-match"]},
-            ]
-        ),
-        response(
-            [
-                {"name": "Marseille", "postalCode": "13008", "zoneIds": ["wrong"]},
-                {"name": queries[1], "zoneIds": ["shared", queries[1]]},
+                {
+                    "name": "Marseille 8e",
+                    "type": "arrondissement",
+                    "postalCodes": ["13008"],
+                    "zoneIds": ["wrong-district"],
+                },
+                {
+                    "name": "Marseille",
+                    "type": "city",
+                    "postalCodes": ["13000"],
+                    "zoneIds": ["wrong-scope"],
+                },
+                {
+                    "name": "Marseille 1er",
+                    "type": "arrondissement",
+                    "postalCodes": ["13001"],
+                    "zoneIds": ["shared", 13, "shared"],
+                },
             ]
         ),
         *[
             response([{"name": query, "zoneIds": ["shared", query]}])
-            for query in queries[2:]
+            for query in queries[1:]
         ],
     ]
 
@@ -280,6 +290,37 @@ def test_discovers_city_and_all_arrondissements_in_order(session, offline, setti
     offline.assert_any_call(settings.suggest_delay)
 
 
+def test_city_wide_lookup_uses_city_zone_without_district_queries(session, settings):
+    settings = replace(settings, city_wide_only=True)
+    session.get.return_value = response(
+        [
+            {"name": "Marseille 1er", "postalCode": "13001", "zoneIds": ["district"]},
+            {
+                "name": "Marseille",
+                "type": "city",
+                "postalCodes": ["13000"],
+                "zoneIds": ["whole-city"],
+            },
+        ]
+    )
+    assert bi_get_marseille_zones(session, settings) == ["whole-city"]
+    session.get.assert_called_once()
+    assert session.get.call_args.kwargs["params"] == {"q": "Marseille"}
+
+
+def test_city_wide_lookup_rejects_a_district_only_response(session, settings):
+    settings = replace(settings, city_wide_only=True)
+    session.get.return_value = response(
+        [
+            {"name": "Marseille 1er", "postalCode": "13001", "zoneIds": ["district"]},
+        ]
+    )
+    with pytest.raises(
+        BieniciCollectionError, match="no matching Marseille suggestion"
+    ):
+        bi_get_marseille_zones(session, settings)
+
+
 def test_discovers_configured_city_and_only_selected_arrondissements(session, settings):
     settings = replace(
         settings,
@@ -289,19 +330,13 @@ def test_discovers_configured_city_and_only_selected_arrondissements(session, se
         valid_arrondissements=(8, 2),
     )
     session.get.side_effect = [
-        response(
-            [
-                {"postalCode": "13000", "zoneIds": ["wrong-city"]},
-                {"postalCode": "04590", "zoneIds": ["city"]},
-            ]
-        ),
         response([{"name": "Port-Test 04508", "zoneIds": ["eighth"]}]),
         response([{"postalCode": "04502", "zoneIds": ["second"]}]),
     ]
 
-    assert bi_get_marseille_zones(session, settings) == ["city", "eighth", "second"]
+    assert bi_get_marseille_zones(session, settings) == ["eighth", "second"]
     queries = [request.kwargs["params"]["q"] for request in session.get.call_args_list]
-    assert queries == ["Port-Test", "Port-Test 04508", "Port-Test 04502"]
+    assert queries == ["Port-Test 04508", "Port-Test 04502"]
 
 
 @pytest.mark.parametrize(
@@ -309,13 +344,31 @@ def test_discovers_configured_city_and_only_selected_arrondissements(session, se
     [
         {"name": "Marseille", "postalCode": "13008", "zoneIds": ["wrong"]},
         {"name": "Marseille", "zoneIds": ["city"]},
+        {
+            "name": "Marseille",
+            "type": "city",
+            "postalCodes": ["13001"],
+            "zoneIds": ["city"],
+        },
+        {
+            "name": "Other 1er",
+            "type": "arrondissement",
+            "postalCodes": ["13001"],
+            "zoneIds": ["other"],
+        },
+        {
+            "name": "Marseille 13001",
+            "type": "arrondissement",
+            "postalCodes": "13001",
+            "zoneIds": ["bad"],
+        },
     ],
 )
 def test_wrong_or_city_wide_suggestion_cannot_resolve_arrondissement(
     session, suggestion, settings
 ):
     results = zone_responses(settings)
-    results[1] = response([suggestion])  # Response to "Marseille 13001".
+    results[0] = response([suggestion])  # Response to "Marseille 13001".
     session.get.side_effect = results
 
     with pytest.raises(BieniciCollectionError):
@@ -329,9 +382,9 @@ def test_wrong_or_city_wide_suggestion_cannot_resolve_arrondissement(
         [{"name": "Lyon", "zoneIds": ["other"]}],
         {"suggestions": []},
         [None],
-        [{"name": "Marseille", "zoneIds": []}],
-        [{"name": "Marseille", "zoneIds": "zone-13"}],
-        [{"name": "Marseille", "zoneIds": [" "]}],
+        [{"name": "Marseille 1er", "postalCodes": ["13001"], "zoneIds": []}],
+        [{"name": "Marseille 1er", "postalCodes": ["13001"], "zoneIds": "zone-13"}],
+        [{"name": "Marseille 1er", "postalCodes": ["13001"], "zoneIds": [" "]}],
     ],
 )
 def test_rejects_missing_or_malformed_zones(session, payload, settings):
