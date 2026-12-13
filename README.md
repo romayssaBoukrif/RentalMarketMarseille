@@ -61,7 +61,7 @@ uv run ruff format --check src/ tests/
 
 ## Automation
 
-- [`tests.yml`](.github/workflows/tests.yml) runs Ruff and pytest on pushes and pull requests.
+- [`tests.yml`](.github/workflows/tests.yml) runs Ruff and pytest on pushes and pull requests. [CI & team workflow guide](docs/ci.md)
 - [`refresh.yml`](.github/workflows/refresh.yml) installs the locked environment, runs the checks, runs the pipeline, verifies the output, and uploads the Parquet and metadata as the `validated-dataset` artifact.
 - In the [Actions tab](https://github.com/romayssaBoukrif/RentalMarketMarseille/actions), open **Refresh validated dataset → Run workflow** and choose `frozen` or `scheduled`. Open the run and its job steps to read logs, and look under **Artifacts** to download the output.
 - The daily trigger for **05:17 UTC** is commented out. Once enabled, it runs from the default branch. Publication to `data/published/` requires the **publish** input for manual runs or `PUBLISH_REFRESH_DATASET=true` for scheduled runs, and only runs on `main`. [Refresh and publication guide](docs/pipeline.md#run-a-refresh-on-github-actions)
