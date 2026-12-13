@@ -5,6 +5,7 @@ Return a pandas DataFrame .
 
 import json
 import logging
+import re
 import time
 from collections.abc import Iterable
 from contextlib import nullcontext
@@ -63,33 +64,49 @@ def _matches_zone(
     item: dict[str, Any], postcode: str | None, settings: BieniciSettings
 ) -> bool:
     """Check whether an API suggestion matches the requested city or district."""
+    name = str(item.get("name") or "").strip().casefold()
+    city = settings.city.strip().casefold()
+    kind = item.get("type")
+    if kind is not None and kind != ("city" if postcode is None else "arrondissement"):
+        return False
+    expected = settings.city_postcode if postcode is None else postcode
+    same_city = (
+        name == city
+        if postcode is None
+        else name == city or name.startswith(f"{city} ")
+    )
+    if (kind is not None or name) and not same_city:
+        return False
+    if "postalCodes" in item:
+        # Current responses carry a list of postal codes and an explicit zone type.
+        codes = item["postalCodes"]
+        return isinstance(codes, list) and expected in {
+            str(code).strip() for code in codes if type(code) in (str, int)
+        }
     postal = str(item.get("postalCode") or "").strip()
     if postal:
-        if postcode is not None:
-            return postal == postcode
-        return (
-            postal == settings.city_postcode
-            or postal in settings.arrondissement_postcodes
-        )
-    # If the postcode is missing, match the suggestion name instead.
-    name = str(item.get("name") or "").casefold()
-    return settings.city.casefold() in name and (postcode is None or postcode in name)
+        return postal == expected
+    if postcode is None:
+        return same_city
+    return same_city and bool(re.search(rf"\b{re.escape(postcode)}\b", name))
 
 
 def bi_get_marseille_zones(
     session: requests.Session, settings: BieniciSettings
 ) -> list[str | int]:
-    """Find the unique Bienici zone IDs for the configured city and districts.
+    """Find unique Bienici zone IDs for the city or the configured districts.
 
     Zone IDs are required by the listings endpoint.
     """
     zones: list[str | int] = []
-    postcodes = settings.arrondissement_postcodes
-    logger.info(
-        "Looking up %s and its %d arrondissements", settings.city, len(postcodes)
+    postcodes = (
+        (None,) if settings.city_wide_only else settings.arrondissement_postcodes
     )
-    # Search for the city first, then for each configured district.
-    for postcode in (None, *postcodes):
+    scope = "city-wide" if settings.city_wide_only else "arrondissement"
+    logger.info(
+        "Looking up %s with %d %s queries", settings.city, len(postcodes), scope
+    )
+    for postcode in postcodes:
         query = f"{settings.city} {postcode}" if postcode else settings.city
         context = f"Zone lookup for {query}"
         suggestions = _request_json(
@@ -120,13 +137,14 @@ def bi_get_marseille_zones(
             # Use the first matching suggestion for this search.
             break
         else:
-            # This branch runs if no matching suggestion was found.
             raise BieniciCollectionError(
-                f"{context}: no matching {settings.city} suggestion"
+                f"{context}: no matching {settings.city} suggestion "
+                f"among {len(suggestions)} result(s); check the suggestion fields "
+                "with the notebook's Bienici diagnostic"
             )
         time.sleep(settings.suggest_delay)
     logger.info(
-        "Resolved %s and all arrondissements to %d distinct zone IDs",
+        "Resolved %s search to %d distinct zone IDs",
         settings.city,
         len(zones),
     )

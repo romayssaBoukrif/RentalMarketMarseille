@@ -20,7 +20,12 @@ def test_default_paths_and_data_dir_override(tmp_path, monkeypatch):
     defaults = load_ingestion_config(Path("config.toml"))
     assert defaults.default_mode == "frozen"
     assert defaults.frozen_paths["bienici"] == load_config().bienici_path
-    assert not any(defaults.live_allowed.values())
+    assert defaults.scheduled == {
+        "bienici": "live",
+        "pap": "frozen",
+        "paruvendu": "live",
+    }
+    assert defaults.live_allowed == {"bienici": True, "pap": False, "paruvendu": True}
     assert not defaults.frozen_acquired_on
 
     data = tmp_path / "Données test"
@@ -43,10 +48,10 @@ def test_default_paths_and_data_dir_override(tmp_path, monkeypatch):
             "safe relative",
         ),
         ('default_mode = "frozen"', 'default_mode = "invalid"', "default_mode"),
-        ('bienici = "frozen"', 'bienici = "cached"', "Invalid scheduled"),
-        ('bienici = "frozen"', 'bienici = "live"', "unauthorized"),
-        ("bienici = false", 'bienici = "true"', "boolean"),
-        ("bienici = false", "unknown = false", "known source"),
+        ('bienici = "live"', 'bienici = "cached"', "Invalid scheduled"),
+        ("bienici = true", "bienici = false", "unauthorized"),
+        ("bienici = true", 'bienici = "true"', "boolean"),
+        ("bienici = true", "unknown = true", "known source"),
         ("pap = false", "", "all three"),
         (
             "[ingestion.frozen_acquired_on]",

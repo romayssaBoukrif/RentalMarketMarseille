@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import pandas as pd
 
-from .config import load_bienici_config, load_pap_config
+from .config import load_bienici_config, load_pap_config, load_paruvendu_config
 from .config.ingestion_settings import (
     INGESTION_MODES,
     SOURCES,
@@ -23,6 +23,7 @@ from .config.ingestion_settings import (
 from .snapshots import SourceMetadata, fingerprint, publish_run, serialize_frame
 from .sources.bienici import fetch_bienici
 from .sources.pap import fetch_pap
+from .sources.paruvendu import fetch_paruvendu
 
 logger = logging.getLogger(__name__)
 _IDENTIFIERS = ("id", "listing_id", "zipcode")
@@ -151,17 +152,24 @@ def load_frozen(
 def _acquire_live(
     source: Source, settings: IngestionSettings, run_id: str
 ) -> tuple[pd.DataFrame, SourceMetadata, bytes]:
-    # Only collectors with a complete-or-error contract have a live adapter.
     loader, collector = {
         "bienici": (load_bienici_config, fetch_bienici),
         "pap": (load_pap_config, fetch_pap),
+        "paruvendu": (load_paruvendu_config, fetch_paruvendu),
     }[source]
     started = datetime.now(UTC)
     try:
-        frame = collector(loader(settings.config_path))
-    except Exception as exc:
+        source_settings = loader(settings.config_path)
+    except (OSError, ValueError, TypeError, KeyError) as exc:
         raise IngestionError(
-            f"{source}: live acquisition failed ({type(exc).__name__})"
+            f"{source}: collector configuration failed: {exc}"
+        ) from exc
+    try:
+        frame = collector(source_settings)
+    except (RuntimeError, ValueError, TypeError, OSError) as exc:
+        detail = next(iter(str(exc).splitlines()), type(exc).__name__)
+        raise IngestionError(
+            f"{source}: live acquisition failed ({type(exc).__name__}): {detail}"
         ) from exc
     finished = datetime.now(UTC)
     if not isinstance(frame, pd.DataFrame) or frame.empty:
@@ -210,10 +218,6 @@ def ingest(
         if unauthorized:
             raise IngestionError(
                 f"Live acquisition is unauthorized for {', '.join(unauthorized)}"
-            )
-        if "paruvendu" in live:
-            raise IngestionError(
-                "paruvendu: live publication requires a complete-or-error collector contract"
             )
 
         frames: dict[Source, pd.DataFrame] = {}

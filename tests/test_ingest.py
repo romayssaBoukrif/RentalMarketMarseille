@@ -25,6 +25,9 @@ def settings(tmp_path, monkeypatch):
     monkeypatch.setattr(
         ingestion, "fetch_pap", Mock(side_effect=AssertionError("live"))
     )
+    monkeypatch.setattr(
+        ingestion, "fetch_paruvendu", Mock(side_effect=AssertionError("live"))
+    )
     result = load_ingestion_config()
     for source, path in result.frozen_paths.items():
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -32,7 +35,11 @@ def settings(tmp_path, monkeypatch):
             f"id,zipcode,{source}_value\n000123,01200,1\n9223372036854775808123,,\n",
             encoding="utf-8-sig",
         )
-    return result
+    return replace(
+        result,
+        scheduled=dict.fromkeys(result.scheduled, "frozen"),
+        live_allowed=dict.fromkeys(result.live_allowed, False),
+    )
 
 
 def test_frozen_default_preserves_files_values_and_fingerprints(settings):
@@ -74,23 +81,24 @@ def test_unusable_frozen_file(settings, data):
     assert not settings.raw_dir.exists()
 
 
-def test_live_preflight_authorization_and_completeness(settings):
+def test_live_preflight_requires_authorization_for_every_source(settings):
     with pytest.raises(IngestionError, match="unauthorized"):
         ingest("live", settings=settings)
     authorized = replace(
-        settings, live_allowed=dict.fromkeys(settings.live_allowed, True)
+        settings, live_allowed={**settings.live_allowed, "bienici": True, "pap": True}
     )
-    with pytest.raises(IngestionError, match="paruvendu.*complete-or-error"):
+    with pytest.raises(IngestionError, match="unauthorized for paruvendu"):
         ingest("live", settings=authorized)
     with pytest.raises(IngestionError, match="Unknown ingestion mode"):
         ingest("invalid", settings=settings)
     ingestion.fetch_bienici.assert_not_called()
     ingestion.fetch_pap.assert_not_called()
+    ingestion.fetch_paruvendu.assert_not_called()
 
 
 @pytest.fixture
 def mixed(settings, monkeypatch):
-    for source in ("bienici", "pap"):
+    for source in settings.live_allowed:
         loader = Mock(return_value=object())
         frame = pd.DataFrame(
             {
@@ -106,6 +114,36 @@ def mixed(settings, monkeypatch):
         live_allowed={**settings.live_allowed, "bienici": True, "pap": True},
         frozen_acquired_on={"paruvendu": date(2025, 5, 1)},
     )
+
+
+def test_all_live_sources_publish_with_provenance(mixed):
+    settings = replace(mixed, live_allowed=dict.fromkeys(mixed.live_allowed, True))
+    result = ingest("live", settings=settings)
+    manifest = json.loads(result.manifest_path.read_text(encoding="utf-8"))
+    assert set(result.frames) == set(settings.live_allowed)
+    for source, entry in result.metadata.items():
+        loader = getattr(ingestion, f"load_{source}_config")
+        fetch = getattr(ingestion, f"fetch_{source}")
+        loader.assert_called_once_with(settings.config_path)
+        fetch.assert_called_once_with(loader.return_value)
+        assert entry.mode == manifest["sources"][source]["mode"] == "live"
+        assert (
+            entry.fingerprint
+            == hashlib.sha256(entry.snapshot_path.read_bytes()).hexdigest()
+        )
+
+
+def test_incomplete_paruvendu_leaves_no_live_manifest(mixed):
+    settings = replace(mixed, live_allowed=dict.fromkeys(mixed.live_allowed, True))
+    failure = ingestion.fetch_paruvendu.side_effect = RuntimeError(
+        "Incomplete ParuVendu run"
+    )
+    with pytest.raises(
+        IngestionError, match="paruvendu.*Incomplete ParuVendu run"
+    ) as caught:
+        ingest("live", settings=settings)
+    assert caught.value.__cause__ is failure
+    assert not settings.raw_dir.exists()
 
 
 def test_mixed_publishes_only_live_sources_and_preserves_provenance(mixed):

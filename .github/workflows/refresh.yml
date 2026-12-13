@@ -1,0 +1,102 @@
+name: Refresh validated dataset
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Acquisition mode
+        type: choice
+        options:
+          - frozen
+          - scheduled
+        default: frozen
+      publish:
+        description: Publish changed data and provenance to main
+        type: boolean
+        default: false
+  # Enable after a successful manual test.
+  # schedule:
+  #   - cron: '17 5 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dataset-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+      - name: Install Python and the project
+        run: uv sync --locked
+      - name: Lint
+        run: uv run ruff check src/ tests/
+      - name: Format check
+        run: uv run ruff format --check src/ tests/
+      - name: Tests
+        run: uv run pytest
+      - name: Run pipeline and verify current output
+        env:
+          SOURCE_MODE: ${{ github.event_name == 'schedule' && 'scheduled' || inputs.source || 'frozen' }}
+        run: |
+          uv run python -m rentalmarketmarseille.refresh prepare \
+            --source "$SOURCE_MODE" --output "${RUNNER_TEMP}/validated-dataset"
+      - name: Upload validated output
+        uses: actions/upload-artifact@v4
+        with:
+          name: validated-dataset
+          path: |
+            ${{ runner.temp }}/validated-dataset/marseille_analysis_ready.parquet
+            ${{ runner.temp }}/validated-dataset/metadata.json
+          if-no-files-found: error
+
+  publish:
+    needs: refresh
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.publish) ||
+       (github.event_name == 'schedule' && vars.PUBLISH_REFRESH_DATASET == 'true'))
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the tested revision
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+      - name: Install Python and the project
+        run: uv sync --locked
+      - name: Download validated output
+        uses: actions/download-artifact@v4
+        with:
+          name: validated-dataset
+          path: ${{ runner.temp }}/validated-dataset
+      - name: Verify and prepare stable publication
+        run: |
+          uv run python -m rentalmarketmarseille.refresh publish \
+            --artifact "${RUNNER_TEMP}/validated-dataset" --output data/published
+      - name: Commit and push changed publication
+        shell: bash
+        run: |
+          git add -- data/published/marseille_analysis_ready.parquet data/published/metadata.json
+          if git diff --cached --quiet --exit-code; then
+            echo 'Publication is unchanged.'
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m 'Refresh validated Marseille dataset' -- \
+            data/published/marseille_analysis_ready.parquet data/published/metadata.json
+          git push origin HEAD:refs/heads/main
