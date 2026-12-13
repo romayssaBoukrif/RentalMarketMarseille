@@ -259,7 +259,7 @@ def test_adjusted_zone_ancova_returns_positive_estimates_and_cis() -> None:
 
 def test_empty_dataframe_and_negative_budget_edge_cases() -> None:
     """Verify empty inputs return undefined shares and negative budgets are rejected."""
-    empty = _sample_validated_df().iloc[0:0].copy()
+    empty = pd.DataFrame(columns=["price_total_eur", "surface_m2", "price_per_m2"])
     headline = compute_headline_kpis(empty, budget_eur=800.0)
     assert headline.listing_count == 0
     assert headline.eligible_budget_count == 0
