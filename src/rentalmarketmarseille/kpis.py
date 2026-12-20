@@ -727,3 +727,167 @@ def fit_adjusted_zone_ancova(
         "reference_surface_m2": round(ref_surface, 2),
     }
     return pd.DataFrame(rows), diagnostics
+
+
+def compute_dpe_fg_share(
+    df: pd.DataFrame,
+    *,
+    min_group_size: int = DEFAULT_MIN_GROUP_SIZE,
+) -> dict[str, object]:
+    """Compute share of F/G listings among known DPE grades (A-G).
+
+    Missing or unrecognized DPE grades are excluded from the denominator and
+    reported separately as ``missing_dpe_count`` and ``missing_dpe_share_pct``.
+    """
+    if min_group_size < 1:
+        raise ValueError(f"min_group_size must be >= 1, got {min_group_size!r}")
+
+    _require_columns(df, ("dpe_class",))
+    valid = _valid_core_listings(df)
+    total_valid = len(valid)
+
+    grades = valid["dpe_class"].astype("string").str.strip().str.upper()
+    known_mask = grades.isin(DPE_ORDER)
+    known_count = int(known_mask.sum())
+    missing_count = total_valid - known_count
+    fg_count = int(grades.loc[known_mask].isin(("F", "G")).sum())
+
+    return {
+        "total_listings": total_valid,
+        "known_dpe_count": known_count,
+        "fg_count": fg_count,
+        "fg_share_of_known_pct": (
+            round(100.0 * fg_count / known_count, 2)
+            if known_count > 0
+            else float("nan")
+        ),
+        "missing_dpe_count": missing_count,
+        "missing_dpe_share_pct": (
+            round(100.0 * missing_count / total_valid, 2)
+            if total_valid > 0
+            else float("nan")
+        ),
+        "meets_min_sample": known_count >= min_group_size,
+    }
+
+
+def summarize_by_portal(
+    df: pd.DataFrame,
+    *,
+    budget_eur: float = DEFAULT_STUDENT_BUDGET_EUR,
+    min_group_size: int = DEFAULT_MIN_GROUP_SIZE,
+    portals: tuple[str, ...] = ("Bienici", "PAP", "ParuVendu"),
+) -> pd.DataFrame:
+    """Summarize advertisement counts, shares, and medians by source portal."""
+    _require_columns(df, ("source_site",))
+    summary = summarize_by_group(
+        df,
+        "source_site",
+        categories=portals,
+        budget_eur=budget_eur,
+        min_group_size=min_group_size,
+    )
+    total = int(summary["listing_count"].sum())
+    if total > 0:
+        summary["share_of_listings_pct"] = (
+            100.0 * summary["listing_count"] / total
+        ).round(2)
+    else:
+        summary["share_of_listings_pct"] = float("nan")
+    return summary
+
+
+def summarize_zone_by_property_type(
+    df: pd.DataFrame,
+    *,
+    min_group_size: int = DEFAULT_MIN_GROUP_SIZE,
+) -> pd.DataFrame:
+    """Cross-group summary of advertisement counts, shares, and medians for zone x property type."""
+    _require_columns(df, ("urban_zone", "property_type_label"))
+    valid = _valid_core_listings(df)
+    rows: list[dict[str, object]] = []
+    for zone in ZONE_ORDER:
+        z_sub = valid.loc[valid["urban_zone"].eq(zone)]
+        zone_total = len(z_sub)
+        for ptype in PROPERTY_TYPE_ORDER:
+            sub = z_sub.loc[z_sub["property_type_label"].eq(ptype)]
+            n = len(sub)
+            rows.append(
+                {
+                    "urban_zone": zone,
+                    "zone_short": ZONE_SHORT_LABELS[zone],
+                    "property_type_label": ptype,
+                    "listing_count": n,
+                    "share_of_zone_pct": (
+                        round(100.0 * n / zone_total, 2)
+                        if zone_total > 0
+                        else float("nan")
+                    ),
+                    "meets_min_sample": n >= min_group_size,
+                    "median_rent_eur": (
+                        round(float(sub["price_total_eur"].median()), 2)
+                        if n > 0
+                        else float("nan")
+                    ),
+                    "median_price_per_m2": (
+                        round(float(sub["price_per_m2"].median()), 2)
+                        if n > 0
+                        else float("nan")
+                    ),
+                }
+            )
+    return pd.DataFrame(rows)
+
+
+def summarize_dpe_by_furnishing(
+    df: pd.DataFrame,
+    *,
+    min_group_size: int = DEFAULT_MIN_GROUP_SIZE,
+) -> tuple[pd.DataFrame, int]:
+    """Cross-group summary of DPE grade (A-G) x furnishing status.
+
+    Rows with missing DPE grade or unknown furnishing status are excluded from
+    the cross-tab rows and counted in ``excluded_missing_count``.
+    """
+    _require_columns(df, ("dpe_class", "is_furnished_binary"))
+    valid = _valid_core_listings(df)
+    grades = valid["dpe_class"].astype("string").str.strip().str.upper()
+    furn = pd.to_numeric(valid["is_furnished_binary"], errors="coerce")
+
+    complete_mask = grades.isin(DPE_ORDER) & furn.isin([0.0, 1.0])
+    excluded_count = int((~complete_mask).sum())
+    comp = valid.loc[complete_mask].copy()
+    comp["dpe_grade"] = grades.loc[complete_mask]
+    comp["furnishing_flag"] = furn.loc[complete_mask]
+
+    rows: list[dict[str, object]] = []
+    for grade in DPE_ORDER:
+        g_sub = comp.loc[comp["dpe_grade"].eq(grade)]
+        grade_total = len(g_sub)
+        for label, flag_val in (("Unfurnished", 0.0), ("Furnished", 1.0)):
+            sub = g_sub.loc[g_sub["furnishing_flag"].eq(flag_val)]
+            n = len(sub)
+            rows.append(
+                {
+                    "dpe_grade": grade,
+                    "furnishing_status": label,
+                    "listing_count": n,
+                    "share_of_dpe_grade_pct": (
+                        round(100.0 * n / grade_total, 2)
+                        if grade_total > 0
+                        else float("nan")
+                    ),
+                    "meets_min_sample": n >= min_group_size,
+                    "median_rent_eur": (
+                        round(float(sub["price_total_eur"].median()), 2)
+                        if n > 0
+                        else float("nan")
+                    ),
+                    "median_price_per_m2": (
+                        round(float(sub["price_per_m2"].median()), 2)
+                        if n > 0
+                        else float("nan")
+                    ),
+                }
+            )
+    return pd.DataFrame(rows), excluded_count

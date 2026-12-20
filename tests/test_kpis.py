@@ -11,15 +11,19 @@ from rentalmarketmarseille.kpis import (
     compare_furnished_by_zone,
     compute_affordability,
     compute_budget_affordability_by_zone,
+    compute_dpe_fg_share,
     compute_headline_kpis,
     fit_adjusted_zone_ancova,
     summarize_by_arrondissement,
+    summarize_by_portal,
     summarize_by_property_type,
     summarize_by_surface_band,
     summarize_by_zone,
     summarize_charges_and_amenities,
+    summarize_dpe_by_furnishing,
     summarize_dpe_distribution,
     summarize_upfront_move_in_costs,
+    summarize_zone_by_property_type,
 )
 
 
@@ -93,7 +97,7 @@ def test_headline_kpis_and_boundary_inclusive_affordability_without_mutation() -
     snapshot = df.copy(deep=True)
 
     # Rents: 500, 700, 900 -> median 700
-    # Price/m²: 20, 25, 30 -> median 25 (median of ratios != ratio of medians 700/28)
+    # Price/mÂ²: 20, 25, 30 -> median 25 (median of ratios != ratio of medians 700/28)
     # Budget 700 (boundary inclusive) -> 2 of 3 = 66.67%
     kpis = compute_headline_kpis(df, budget_eur=700.0, furnishing="all")
 
@@ -268,3 +272,100 @@ def test_empty_dataframe_and_negative_budget_edge_cases() -> None:
     assert np.isnan(headline.affordability_pct)
     with pytest.raises(ValueError, match="budget_eur"):
         compute_headline_kpis(empty, budget_eur=-1.0)
+
+
+def test_dpe_fg_share_and_missing_coverage() -> None:
+    df = _handmade_df()
+    # Rows: C, D, None -> 0 F/G out of 2 known = 0.0%; missing = 1/3 = 33.33%
+    res = compute_dpe_fg_share(df, min_group_size=2)
+    assert res["total_listings"] == 3
+    assert res["known_dpe_count"] == 2
+    assert res["fg_count"] == 0
+    assert res["fg_share_of_known_pct"] == pytest.approx(0.0)
+    assert res["missing_dpe_count"] == 1
+    assert res["missing_dpe_share_pct"] == pytest.approx(100.0 / 3.0, abs=0.01)
+    assert res["meets_min_sample"] is True
+
+    # Add an F and a lowercase g -> 2 F/G out of 4 known = 50.0%
+    extra = df.iloc[[0, 1]].copy()
+    extra["dpe_class"] = ["F", "g"]
+    res_fg = compute_dpe_fg_share(pd.concat([df, extra], ignore_index=True))
+    assert res_fg["known_dpe_count"] == 4
+    assert res_fg["fg_count"] == 2
+    assert res_fg["fg_share_of_known_pct"] == pytest.approx(50.0)
+
+    # All-missing DPE -> fg_share is NaN, missing_share is 100.0%
+    all_missing = df.copy()
+    all_missing["dpe_class"] = None
+    res_miss = compute_dpe_fg_share(all_missing)
+    assert res_miss["known_dpe_count"] == 0
+    assert math.isnan(res_miss["fg_share_of_known_pct"])
+    assert res_miss["missing_dpe_share_pct"] == pytest.approx(100.0)
+
+
+def test_portal_and_cross_group_summaries() -> None:
+    df = _handmade_df()
+
+    portals_df = summarize_by_portal(df, budget_eur=700.0, min_group_size=1)
+    assert len(portals_df) == 3
+    assert int(portals_df["listing_count"].sum()) == 3
+    bienici = portals_df.loc[portals_df["source_site"] == "Bienici"].iloc[0]
+    assert bienici["listing_count"] == 1
+    assert bienici["share_of_listings_pct"] == pytest.approx(100.0 / 3.0, abs=0.01)
+
+    zone_ptype = summarize_zone_by_property_type(df, min_group_size=1)
+    assert len(zone_ptype) == len(ZONE_ORDER) * 4
+    centre_t1 = zone_ptype.loc[
+        (zone_ptype["urban_zone"] == "3. Centre et Timone (1er, 4e, 5e)")
+        & (zone_ptype["property_type_label"] == "Studio / T1")
+    ].iloc[0]
+    assert centre_t1["listing_count"] == 1
+    assert centre_t1["share_of_zone_pct"] == pytest.approx(50.0)
+
+    # Empty zone in cross-tab -> NaN share rather than 0.0%
+    nord_t1 = zone_ptype.loc[
+        (zone_ptype["urban_zone"] == "5. Nord et 3e (3e, 14e, 15e, 16e)")
+        & (zone_ptype["property_type_label"] == "Studio / T1")
+    ].iloc[0]
+    assert nord_t1["listing_count"] == 0
+    assert math.isnan(nord_t1["share_of_zone_pct"])
+
+    dpe_furn, excluded = summarize_dpe_by_furnishing(df, min_group_size=1)
+    assert excluded == 1  # row 2 has missing DPE and furnishing
+    assert len(dpe_furn) == 7 * 2
+    c_furn = dpe_furn.loc[
+        (dpe_furn["dpe_grade"] == "C") & (dpe_furn["furnishing_status"] == "Furnished")
+    ].iloc[0]
+    assert c_furn["listing_count"] == 1
+    assert c_furn["share_of_dpe_grade_pct"] == pytest.approx(100.0)
+
+
+def test_new_kpi_functions_on_empty_dataframe() -> None:
+    empty = pd.DataFrame(
+        columns=[
+            "source_site",
+            "price_total_eur",
+            "surface_m2",
+            "price_per_m2",
+            "urban_zone",
+            "property_type_label",
+            "dpe_class",
+            "is_furnished_binary",
+        ]
+    )
+    fg = compute_dpe_fg_share(empty)
+    assert fg["total_listings"] == 0
+    assert math.isnan(fg["fg_share_of_known_pct"])
+    assert math.isnan(fg["missing_dpe_share_pct"])
+
+    portals_df = summarize_by_portal(empty)
+    assert int(portals_df["listing_count"].sum()) == 0
+    assert portals_df["share_of_listings_pct"].isna().all()
+
+    zone_ptype = summarize_zone_by_property_type(empty)
+    assert int(zone_ptype["listing_count"].sum()) == 0
+    assert zone_ptype["share_of_zone_pct"].isna().all()
+
+    dpe_furn, excluded = summarize_dpe_by_furnishing(empty)
+    assert excluded == 0
+    assert int(dpe_furn["listing_count"].sum()) == 0
