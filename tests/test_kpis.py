@@ -1,4 +1,4 @@
-﻿"""Hand-made deterministic unit tests for rentalmarketmarseille.kpis (#14)."""
+"""Hand-made deterministic unit tests for rentalmarketmarseille.kpis (#14)."""
 
 import math
 
