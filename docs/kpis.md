@@ -21,6 +21,11 @@ Implemented in `src/rentalmarketmarseille/kpis.py` and tested in `tests/test_kpi
 | **Furnished vs. unfurnished & charges/amenities** | `compare_furnished_by_zone`, `summarize_charges_and_amenities` | EUR/m², %, score | Within-zone furnished vs. unfurnished comparison excluding unknown furnishing; separate observed-only (`charges_eur_source == "observed"`) vs. imputed charge summaries; amenity scores reported only where `amenities_known_count > 0`. |
 | **Adjusted zone rent ANCOVA** | `fit_adjusted_zone_ancova` | EUR/month (95% CI) | HC3-robust OLS on `log(price_total_eur)` controlling for centered log-surface × urban zone, property type, furnishing, and DPE grade on complete cases. |
 
+| **DPE F/G share (energy-inefficient listings)** | `compute_dpe_fg_share` | %, listings | Numerator: advertisements with `dpe_class` in `{"F", "G"}` (case-insensitive, stripped). Denominator: advertisements with a known DPE grade (`A`-`G`). Missing/unrecognized grades are excluded from the denominator and reported separately (`missing_dpe_count`, `missing_dpe_share_pct`). `NaN` when no known grades exist. |
+| **Portal counts & shares** | `summarize_by_portal` | listings, %, EUR/month, EUR/m² | Counts, share of validated advertisements (`source_site` in `Bienici`, `PAP`, `ParuVendu`), medians, IQRs, and `meets_min_sample`. Snapshot acquisition dates per portal come from `metadata.json`. |
+| **Zone × property type cross-summary** | `summarize_zone_by_property_type` | listings, %, EUR/month, EUR/m² | Advertisement counts, `share_of_zone_pct` (denominator = all valid listings in that zone; `NaN` for empty zones), medians, and `meets_min_sample`. |
+| **DPE × furnishing cross-summary** | `summarize_dpe_by_furnishing` | listings, %, EUR/month, EUR/m² | Advertisement counts, `share_of_dpe_grade_pct` (denominator = complete-case listings in that DPE grade), and medians. Rows missing DPE grade or furnishing status are excluded and counted in `excluded_missing_count`. |
+
 ## Frozen Snapshot Benchmark (`data/marseille_scraping_outputs/*.csv`)
 
 Computed via the modular pipeline (`integrate_sources` -> `clean_listings` -> `impute_missing_charges` -> `build_enrichment_features` -> `validate_analysis_ready`):
