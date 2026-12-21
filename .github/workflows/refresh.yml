@@ -14,9 +14,8 @@ on:
         description: Publish changed data and provenance to main
         type: boolean
         default: false
-  # Enable after a successful manual test.
-  # schedule:
-  #   - cron: '17 5 * * *'
+  schedule:
+    - cron: '17 5 * * *'
 
 permissions:
   contents: read
