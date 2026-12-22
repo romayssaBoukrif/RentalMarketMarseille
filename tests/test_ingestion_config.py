@@ -22,10 +22,10 @@ def test_default_paths_and_data_dir_override(tmp_path, monkeypatch):
     assert defaults.frozen_paths["bienici"] == load_config().bienici_path
     assert defaults.scheduled == {
         "bienici": "live",
-        "pap": "frozen",
+        "pap": "live",
         "paruvendu": "live",
     }
-    assert defaults.live_allowed == {"bienici": True, "pap": False, "paruvendu": True}
+    assert defaults.live_allowed == {"bienici": True, "pap": True, "paruvendu": True}
     assert not defaults.frozen_acquired_on
 
     data = tmp_path / "Données test"
@@ -52,7 +52,7 @@ def test_default_paths_and_data_dir_override(tmp_path, monkeypatch):
         ("bienici = true", "bienici = false", "unauthorized"),
         ("bienici = true", 'bienici = "true"', "boolean"),
         ("bienici = true", "unknown = true", "known source"),
-        ("pap = false", "", "all three"),
+        ("pap = true", "", "all three"),
         (
             "[ingestion.frozen_acquired_on]",
             '[ingestion.frozen_acquired_on]\npap = "yesterday"',

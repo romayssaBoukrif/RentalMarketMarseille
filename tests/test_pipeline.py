@@ -41,7 +41,7 @@ def frozen(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     path = tmp_path / "Réglages pipeline.toml"
     text = DEFAULT_CONFIG_PATH.read_text(encoding="utf-8")
-    for source in ("bienici", "paruvendu"):
+    for source in ("bienici", "pap", "paruvendu"):
         text = text.replace(f'{source} = "live"', f'{source} = "frozen"')
         text = text.replace(f"{source} = true", f"{source} = false")
     text = text.replace("min_train_rows = 10", "min_train_rows = 2")
