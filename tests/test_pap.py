@@ -430,7 +430,7 @@ def test_owned_browser_configuration_and_cleanup_on_success(settings, browser_ru
         {search: cards(FIRST_AD), FIRST_AD: RESIDENTIAL}
     )
 
-    assert pap.fetch_pap(settings)["url"].tolist() == [FIRST_AD]
+    assert pap.fetch_pap(settings, use_browser=True)["url"].tolist() == [FIRST_AD]
     assert chromium.launch.call_args.kwargs["headless"] is True
     assert browser.new_context.call_args.kwargs["viewport"] == {
         "width": 1040,
@@ -451,7 +451,7 @@ def test_missing_chromium_reports_install_command_and_original_error(
     with pytest.raises(
         pap.PapCollectionError, match="uv run playwright install chromium"
     ) as caught:
-        pap.fetch_pap(settings)
+        pap.fetch_pap(settings, use_browser=True)
 
     assert caught.value.__cause__ is failure
     assert "launching Chromium" in str(caught.value)
@@ -474,7 +474,7 @@ def test_owned_browser_resources_closed_on_failure(settings, browser_runtime, st
         context.new_page.return_value = page_serving({search: failure})
 
     with pytest.raises(pap.PapCollectionError):
-        pap.fetch_pap(settings)
+        pap.fetch_pap(settings, use_browser=True)
     if stage in {"page", "navigation"}:
         context.close.assert_called_once()
     if stage != "launch":

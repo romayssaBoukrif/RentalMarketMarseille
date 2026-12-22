@@ -10,6 +10,7 @@ from urllib.parse import quote, unquote, urljoin, urlsplit
 
 import pandas as pd
 from bs4 import BeautifulSoup, Comment
+from curl_cffi import requests as curl_requests
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import Page, sync_playwright
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -215,6 +216,137 @@ def fetch_page_html(
         ) from exc
 
 
+def _checked_html(
+    html: str, final_url: str, settings: PapSettings, search: bool
+) -> tuple[str, BeautifulSoup]:
+    """Validate raw HTTP HTML for redirects, challenges, or missing-page notices."""
+    if not _same_origin(final_url, settings.base_url):
+        raise PapCollectionError("Navigation left the configured PAP origin")
+    if not search and _listing_url(final_url, settings) is None:
+        raise PapCollectionError(
+            "Listing navigation redirected outside the advertisement path"
+        )
+    soup = BeautifulSoup(html, "html.parser")
+    parsing = settings.parsing
+    blocked = parsing.patterns["blocked"]
+    title = soup.title.get_text(" ", strip=True) if soup.title else ""
+    if blocked.search(title) or any(
+        blocked.search(tag.get_text(" ", strip=True))
+        for tag in soup.select(parsing.selectors["status_headings"])
+    ):
+        raise PapCollectionError("PAP returned an access restriction or CAPTCHA")
+    if soup.select_one(parsing.selectors["challenge_frame"]):
+        raise PapCollectionError("PAP returned a verification challenge")
+    if any(blocked.fullmatch(text.rstrip(".!… ")) for text in soup.stripped_strings):
+        raise PapCollectionError("PAP returned an access restriction or CAPTCHA")
+    heading = soup.select_one(parsing.selectors["title"])
+    if heading and parsing.patterns["missing_page"].fullmatch(
+        heading.get_text(" ", strip=True)
+    ):
+        raise PapCollectionError("PAP returned a missing-page notice")
+    return html, soup
+
+
+def _fetch_http_html(
+    session: curl_requests.Session,
+    url: str,
+    settings: PapSettings,
+    *,
+    search: bool = False,
+) -> str:
+    """Fetch a PAP search or listing page via curl_cffi Chrome impersonation."""
+    stage = "search" if search else "listing"
+    if not _same_origin(url, settings.base_url) or (
+        not search and _listing_url(url, settings) is None
+    ):
+        raise PapCollectionError(f"Refusing an unexpected {stage} URL")
+    timeout_s = (
+        settings.search_timeout_ms if search else settings.listing_timeout_ms
+    ) / 1000.0
+    try:
+        response = session.get(url, timeout=timeout_s)
+    except Exception as exc:
+        raise PapCollectionError(
+            f"PAP {stage} HTTP request failed ({type(exc).__name__})"
+        ) from exc
+    if response.status_code != 200:
+        raise PapCollectionError(
+            f"PAP {stage} HTTP request returned HTTP {response.status_code}"
+        )
+    html, soup = _checked_html(response.text, response.url, settings, search)
+    if not _is_ready(soup, search, settings.parsing):
+        raise PapCollectionError(f"PAP {stage} content was not ready in HTTP response")
+    return html
+
+
+def _collect_via_http(settings: PapSettings) -> tuple[list[dict], datetime, datetime]:
+    """Collect PAP URLs and residential listing dicts using a curl_cffi session."""
+    started = datetime.now(UTC)
+    found: set[str] = set()
+    rows: list[dict] = []
+    with curl_requests.Session(impersonate="chrome") as session:
+        for offset in range(settings.max_pages):
+            number = settings.first_page + offset
+            if offset:
+                time.sleep(settings.search_delay_seconds)
+            try:
+                html = _fetch_http_html(
+                    session,
+                    build_pap_search_url(settings, number),
+                    settings,
+                    search=True,
+                )
+                links = extract_pap_listing_urls(html, settings)
+            except PapCollectionError as exc:
+                raise PapCollectionError(f"PAP search page {number}: {exc}") from exc
+            if not links:
+                logger.info("Search page %d explicitly reports no results", number)
+                break
+            new_links = set(links) - found
+            if not new_links:
+                logger.warning(
+                    "Search page %d repeated previous listing URLs; stopping pagination",
+                    number,
+                )
+                break
+            found.update(new_links)
+            logger.info(
+                "Search page %d: %d new links, %d repeated, %d total",
+                number,
+                len(new_links),
+                len(links) - len(new_links),
+                len(found),
+            )
+        urls = sorted(found)
+        for index, url in enumerate(urls, start=1):
+            if index > 1:
+                time.sleep(settings.listing_delay_seconds)
+            try:
+                html = _fetch_http_html(session, url, settings)
+                record = parse_pap_listing(html, url, settings)
+            except PapCollectionError as exc:
+                raise PapCollectionError(
+                    f"PAP listing {index} of {len(urls)}: {exc}"
+                ) from exc
+            if record is None:
+                logger.info(
+                    "Skipped listing %d outside the selected residential categories",
+                    index,
+                )
+                continue
+            rows.append(record)
+            logger.info(
+                "Parsed listing %d of %d, %d residential rows",
+                index,
+                len(urls),
+                len(rows),
+            )
+            if len(rows) == settings.max_listings:
+                break
+    finished = datetime.now(UTC)
+    return rows, started, finished
+
+
 def extract_pap_listing_urls(html: str, settings: PapSettings) -> list[str]:
     """Return unique advertisement URLs from PAP result cards in document order."""
     soup = BeautifulSoup(html, "html.parser")
@@ -312,7 +444,9 @@ def collect_pap_listings(
     return rows
 
 
-def fetch_pap(settings: PapSettings, *, page: Page | None = None) -> pd.DataFrame:
+def fetch_pap(
+    settings: PapSettings, *, page: Page | None = None, use_browser: bool = False
+) -> pd.DataFrame:
     """Collect a PAP RAW frame; an injected Playwright page remains caller-owned."""
     logger.info(
         "Starting PAP collection for %s (up to %d pages, %d residential listings)",
@@ -321,41 +455,45 @@ def fetch_pap(settings: PapSettings, *, page: Page | None = None) -> pd.DataFram
         settings.max_listings,
     )
     try:
-        with ExitStack() as stack:
-            if page is None:
-                logger.info("Starting Chromium (headless=%s)", settings.headless)
-                operation = "starting Playwright"
-                try:
-                    playwright = stack.enter_context(sync_playwright())
-                    operation = "launching Chromium"
-                    browser = playwright.chromium.launch(headless=settings.headless)
-                    stack.callback(browser.close)
-                    operation = "creating the browser context"
-                    context = browser.new_context(
-                        viewport={
-                            "width": settings.viewport_width,
-                            "height": settings.viewport_height,
-                        }
-                    )
-                    stack.callback(context.close)
-                    operation = "opening the browser page"
-                    page = context.new_page()
-                except (PlaywrightError, OSError, RuntimeError) as exc:
-                    detail = next(iter(str(exc).splitlines()), type(exc).__name__)
-                    raise PapCollectionError(
-                        f"Could not initialize Chromium for PAP while {operation}: "
-                        f"{type(exc).__name__}: {detail}. "
-                        "Check the project Python environment and run "
-                        "`uv run playwright install chromium` if browser binaries are missing."
-                    ) from exc
-            started = datetime.now(UTC)
-            urls = collect_pap_listing_urls(page, settings)
-            rows = collect_pap_listings(page, urls, settings)
-            finished = datetime.now(UTC)
-            if not rows:
-                raise PapCollectionError(
-                    "PAP collection produced no usable residential listings"
-                )
+        if page is None and not use_browser:
+            logger.info("Collecting PAP via curl_cffi (impersonate=chrome)")
+            rows, started, finished = _collect_via_http(settings)
+        else:
+            with ExitStack() as stack:
+                if page is None:
+                    logger.info("Starting Chromium (headless=%s)", settings.headless)
+                    operation = "starting Playwright"
+                    try:
+                        playwright = stack.enter_context(sync_playwright())
+                        operation = "launching Chromium"
+                        browser = playwright.chromium.launch(headless=settings.headless)
+                        stack.callback(browser.close)
+                        operation = "creating the browser context"
+                        context = browser.new_context(
+                            viewport={
+                                "width": settings.viewport_width,
+                                "height": settings.viewport_height,
+                            }
+                        )
+                        stack.callback(context.close)
+                        operation = "opening the browser page"
+                        page = context.new_page()
+                    except (PlaywrightError, OSError, RuntimeError) as exc:
+                        detail = next(iter(str(exc).splitlines()), type(exc).__name__)
+                        raise PapCollectionError(
+                            f"Could not initialize Chromium for PAP while {operation}: "
+                            f"{type(exc).__name__}: {detail}. "
+                            "Check the project Python environment and run "
+                            "`uv run playwright install chromium` if browser binaries are missing."
+                        ) from exc
+                started = datetime.now(UTC)
+                urls = collect_pap_listing_urls(page, settings)
+                rows = collect_pap_listings(page, urls, settings)
+                finished = datetime.now(UTC)
+        if not rows:
+            raise PapCollectionError(
+                "PAP collection produced no usable residential listings"
+            )
         frame = pd.DataFrame.from_records(rows, columns=PAP_COLUMNS)
         if frame[["url", "title", "property_type"]].isna().any().any():
             raise PapCollectionError(

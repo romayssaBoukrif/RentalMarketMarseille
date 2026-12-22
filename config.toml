@@ -21,12 +21,12 @@ manifest_name = "metadata.json"
 
 [ingestion.scheduled]
 bienici = "live"
-pap = "frozen"
+pap = "live"
 paruvendu = "live"
 
 [ingestion.live_allowed]
 bienici = true
-pap = false
+pap = true
 paruvendu = true
 
 [ingestion.frozen_acquired_on]
