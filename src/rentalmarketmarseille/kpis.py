@@ -27,6 +27,8 @@ import numpy as np
 import pandas as pd
 import statsmodels.formula.api as smf
 
+from .integration import SOURCES
+
 FurnishingFilter = Literal["all", "furnished", "unfurnished"]
 
 ZONE_ORDER: tuple[str, ...] = (
@@ -776,12 +778,14 @@ def summarize_by_portal(
     *,
     budget_eur: float = DEFAULT_STUDENT_BUDGET_EUR,
     min_group_size: int = DEFAULT_MIN_GROUP_SIZE,
-    portals: tuple[str, ...] = ("Bienici", "PAP", "ParuVendu"),
+    portals: tuple[str, ...] = SOURCES,
 ) -> pd.DataFrame:
     """Summarize advertisement counts, shares, and medians by source portal."""
     _require_columns(df, ("source_site",))
+    labels = {portal.casefold(): portal for portal in portals}
+    sites = df["source_site"].astype("string").str.strip().str.casefold()
     summary = summarize_by_group(
-        df,
+        df.assign(source_site=sites.map(labels)),
         "source_site",
         categories=portals,
         budget_eur=budget_eur,

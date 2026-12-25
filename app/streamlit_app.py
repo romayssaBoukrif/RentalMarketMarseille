@@ -11,15 +11,7 @@ from typing import Any
 
 import pandas as pd
 import streamlit as st
-
-from rentalmarketmarseille.kpis import (
-    compute_dpe_fg_share,
-    compute_headline_kpis,
-    summarize_by_portal,
-    summarize_by_zone,
-    summarize_dpe_by_furnishing,
-    summarize_zone_by_property_type,
-)
+from market_overview import render_market_overview
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = PROJECT_ROOT / "config.toml"
@@ -116,40 +108,20 @@ def load_published_dataset(
     return pd.read_parquet(dataset_path)
 
 
-def _render_sidebar_metadata(
-    metadata: dict[str, Any],
-    source_layer: str,
-    dataset_path: Path,
-) -> None:
-    st.sidebar.header("Publication Info")
-    st.sidebar.caption(
-        "Counts represent observed **advertisements** (listings), "
-        "not unique physical dwellings."
+def _render_sidebar_metadata(metadata: dict[str, Any]) -> None:
+    mode = metadata.get("mode")
+    if mode == "scheduled":
+        modes = {source.get("mode") for source in metadata.get("sources", {}).values()}
+        if "live" in modes:
+            mode = "live"
+        elif modes == {"frozen"}:
+            mode = "frozen"
+    label = {"frozen": "Frozen", "live": "Live"}.get(mode, "N/A")
+    published = pd.to_datetime(
+        metadata.get("published_at") or metadata.get("finished_at"), errors="coerce"
     )
-    st.sidebar.markdown(
-        f"**Layer:** `{source_layer}`  \n"
-        f"**Run ID:** `{str(metadata.get('run_id', 'unknown'))[:12]}`  \n"
-        f"**Mode:** `{metadata.get('mode', 'unknown')}`  \n"
-        f"**Published at:** `{metadata.get('published_at') or metadata.get('finished_at') or 'n/a'}`  \n"
-        f"**File:** `{dataset_path.name}`"
-    )
-
-    fingerprint = metadata.get("dataset_fingerprint")
-    if fingerprint:
-        st.sidebar.markdown(f"**Fingerprint:** `{str(fingerprint)[:12]}...`")
-
-    st.sidebar.subheader("Source Acquisition")
-    sources = metadata.get("sources", {})
-    if sources:
-        for name, info in sources.items():
-            mode = info.get("mode", "unknown")
-            acquired = info.get("acquired_on") or "not recorded (frozen)"
-            rows = info.get("row_count", "n/a")
-            st.sidebar.markdown(
-                f"- **{name.capitalize()}**: `{mode}` | {rows} rows | `{acquired}`"
-            )
-    else:
-        st.sidebar.info("No per-source acquisition metadata available.")
+    date = published.strftime("%d %B %Y") if pd.notna(published) else "N/A"
+    st.sidebar.markdown(f"**Data mode:** {label}  \n**Last publication:** {date}")
 
 
 def main() -> None:
@@ -160,12 +132,12 @@ def main() -> None:
     )
     st.title("Marseille Rental Market Observatory")
     st.caption(
-        "Read-only dashboard powered by validated pipeline snapshots and "
-        "reusable KPI functions. Counts reflect **advertisements**, not unique dwellings."
+        "This snapshot covers observed advertisements. A dwelling may appear on several "
+        "portals, and the listings cover only part of the Marseille rental market."
     )
 
     try:
-        dataset_path, metadata_path, source_layer = resolve_publication_paths()
+        dataset_path, metadata_path, _ = resolve_publication_paths()
         metadata = _read_metadata(metadata_path)
     except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
         st.error(f"Could not locate a valid published dataset: {exc}")
@@ -187,71 +159,9 @@ def main() -> None:
         st.error(f"Dataset validation failed: {exc}")
         st.stop()
 
-    _render_sidebar_metadata(metadata, source_layer, dataset_path)
+    _render_sidebar_metadata(metadata)
 
-    budget_eur = st.sidebar.number_input(
-        "Student budget threshold (EUR/month)",
-        min_value=300.0,
-        max_value=2500.0,
-        value=800.0,
-        step=50.0,
-    )
-
-    headline = compute_headline_kpis(df, budget_eur=budget_eur)
-    dpe_fg = compute_dpe_fg_share(df)
-
-    col1, col2, col3, col4, col5 = st.columns(5)
-    col1.metric("Advertisements", f"{headline.listing_count:,}")
-    col2.metric("Median rent", f"{headline.median_rent_eur:.0f} EUR")
-    col3.metric("Median price / m²", f"{headline.median_price_per_m2:.2f} EUR")
-    col4.metric(f"<= {budget_eur:.0f} EUR", f"{headline.affordability_pct:.1f}%")
-    fg_val = dpe_fg["fg_share_of_known_pct"]
-    col5.metric(
-        "DPE F/G (known)",
-        "n/a" if pd.isna(fg_val) else f"{fg_val:.1f}%",
-        help=(
-            f"Missing DPE grades: {dpe_fg['missing_dpe_count']} "
-            f"({dpe_fg['missing_dpe_share_pct']:.1f}% of valid listings)."
-        ),
-    )
-
-    st.divider()
-
-    tab_portal, tab_zone, tab_cross = st.tabs(
-        ["By Portal", "By Urban Zone", "Cross-Group Summaries"]
-    )
-    with tab_portal:
-        st.subheader("Advertisements by Portal")
-        st.dataframe(
-            summarize_by_portal(
-                df, budget_eur=budget_eur, portals=("bienici", "pap", "paruvendu")
-            ),
-            use_container_width=True,
-            hide_index=True,
-        )
-
-    with tab_zone:
-        st.subheader("Summary by Urban Zone")
-        st.dataframe(
-            summarize_by_zone(df, budget_eur=budget_eur),
-            use_container_width=True,
-            hide_index=True,
-        )
-
-    with tab_cross:
-        st.subheader("Urban Zone Ã— Property Type")
-        st.dataframe(
-            summarize_zone_by_property_type(df),
-            use_container_width=True,
-            hide_index=True,
-        )
-
-        st.subheader("DPE Grade Ã— Furnishing Status")
-        dpe_furn_df, excluded_count = summarize_dpe_by_furnishing(df)
-        st.caption(
-            f"Excluded listings with missing DPE grade or unknown furnishing: {excluded_count}"
-        )
-        st.dataframe(dpe_furn_df, use_container_width=True, hide_index=True)
+    render_market_overview(df)
 
 
 if __name__ == "__main__":
