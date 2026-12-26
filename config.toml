@@ -116,3 +116,30 @@ commercial_types = [
 ]
 
 commercial_title_pattern = '^(?:à louer\s+|location\s+(?:de\s+)?|louer\s+)?(?:bureaux?\b|commerces?\b|(?:local|locaux)\b|atelier\b|garage\b|parking\b|entrep[oô]t\b|boutique\b|terrain\b)'
+
+[monitoring]
+required_sources = ["bienici", "pap", "paruvendu"]
+authorized_frozen_sources = ["pap"]
+max_age_days = 7
+warn_age_days = 3
+min_final_rows = 500
+max_drop_rate = 0.25
+warn_drop_rate = 0.15
+max_duplicate_candidate_rate = 0.30
+max_estimated_charges_rate = 0.60
+max_missing_rate = 0.05
+key_columns = ["rent_eur", "surface_m2", "price_per_m2", "arrondissement"]
+
+[monitoring.min_source_rows]
+bienici = 200
+pap = 20
+paruvendu = 100
+
+[monitoring.drift]
+method = "wasserstein"
+threshold = 0.1
+min_sample_size = 30
+columns = ["price_total_eur", "surface_m2", "price_per_m2"]
+source_column = "source_site"
+html_report_path = "reports/monitoring.html"
+json_report_path = "reports/monitoring.json"
