@@ -134,3 +134,12 @@ key_columns = ["rent_eur", "surface_m2", "price_per_m2", "arrondissement"]
 bienici = 200
 pap = 20
 paruvendu = 100
+
+[monitoring.drift]
+method = "wasserstein"
+threshold = 0.1
+min_sample_size = 30
+columns = ["price_total_eur", "surface_m2", "price_per_m2"]
+source_column = "source_site"
+html_report_path = "reports/monitoring.html"
+json_report_path = "reports/monitoring.json"
