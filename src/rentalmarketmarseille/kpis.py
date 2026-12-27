@@ -27,6 +27,8 @@ import numpy as np
 import pandas as pd
 import statsmodels.formula.api as smf
 
+from .integration import SOURCES
+
 FurnishingFilter = Literal["all", "furnished", "unfurnished"]
 
 ZONE_ORDER: tuple[str, ...] = (
@@ -117,6 +119,13 @@ def _apply_furnishing_filter(
     )
 
 
+def within_budget_mask(prices: pd.Series, budget_eur: float) -> pd.Series:
+    """Select positive monthly rents up to and including the budget."""
+    return pd.to_numeric(prices, errors="coerce").between(
+        0, budget_eur, inclusive="right"
+    )
+
+
 def compute_affordability(
     df: pd.DataFrame,
     *,
@@ -169,7 +178,7 @@ def compute_affordability(
             affordability_pct=float("nan"),
         )
 
-    affordable = int(sub["price_total_eur"].le(budget_eur).sum())
+    affordable = int(within_budget_mask(sub["price_total_eur"], budget_eur).sum())
     over_budget = eligible - affordable
     pct = round(100.0 * affordable / eligible, 2)
     return AffordabilityResult(
@@ -419,7 +428,9 @@ def compute_budget_affordability_by_zone(
     for zone in ZONE_ORDER:
         zone_sub = sub.loc[sub["urban_zone"].eq(zone)]
         den = len(zone_sub)
-        under = zone_sub.loc[zone_sub["price_total_eur"].le(budget_eur)]
+        under = zone_sub.loc[
+            within_budget_mask(zone_sub["price_total_eur"], budget_eur)
+        ]
         aff_count = len(under)
         over_count = den - aff_count
 
@@ -776,12 +787,14 @@ def summarize_by_portal(
     *,
     budget_eur: float = DEFAULT_STUDENT_BUDGET_EUR,
     min_group_size: int = DEFAULT_MIN_GROUP_SIZE,
-    portals: tuple[str, ...] = ("Bienici", "PAP", "ParuVendu"),
+    portals: tuple[str, ...] = SOURCES,
 ) -> pd.DataFrame:
     """Summarize advertisement counts, shares, and medians by source portal."""
     _require_columns(df, ("source_site",))
+    labels = {portal.casefold(): portal for portal in portals}
+    sites = df["source_site"].astype("string").str.strip().str.casefold()
     summary = summarize_by_group(
-        df,
+        df.assign(source_site=sites.map(labels)),
         "source_site",
         categories=portals,
         budget_eur=budget_eur,

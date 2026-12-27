@@ -303,13 +303,25 @@ def test_dpe_fg_share_and_missing_coverage() -> None:
     assert res_miss["missing_dpe_share_pct"] == pytest.approx(100.0)
 
 
+def test_portal_defaults_match_pipeline_identifiers() -> None:
+    df = _handmade_df()
+    df["source_site"] = ["bienici", "pap", "bienici"]
+    before = df.copy(deep=True)
+    summary = summarize_by_portal(df)
+    assert summary["source_site"].tolist() == ["bienici", "pap", "paruvendu"]
+    assert summary["listing_count"].tolist() == [2, 1, 0]
+    assert summary["share_of_listings_pct"].tolist() == [66.67, 33.33, 0.0]
+    assert summary["median_rent_eur"].iloc[0] == 700
+    pd.testing.assert_frame_equal(df, before)
+
+
 def test_portal_and_cross_group_summaries() -> None:
     df = _handmade_df()
 
     portals_df = summarize_by_portal(df, budget_eur=700.0, min_group_size=1)
     assert len(portals_df) == 3
     assert int(portals_df["listing_count"].sum()) == 3
-    bienici = portals_df.loc[portals_df["source_site"] == "Bienici"].iloc[0]
+    bienici = portals_df.loc[portals_df["source_site"] == "bienici"].iloc[0]
     assert bienici["listing_count"] == 1
     assert bienici["share_of_listings_pct"] == pytest.approx(100.0 / 3.0, abs=0.01)
 
