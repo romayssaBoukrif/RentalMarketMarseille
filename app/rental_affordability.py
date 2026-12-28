@@ -3,10 +3,12 @@
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+from chart_style import BLUE, FURNISHING_COLORS, GREY, TEAL, show_chart
+from sidebar import filter_header
 
 from rentalmarketmarseille.kpis import (
     DEFAULT_MIN_GROUP_SIZE,
-    DEFAULT_STUDENT_BUDGET_EUR,
+    DEFAULT_RENTAL_BUDGET_EUR,
     PROPERTY_TYPE_ORDER,
     FurnishingFilter,
     compute_affordability,
@@ -14,8 +16,7 @@ from rentalmarketmarseille.kpis import (
     summarize_upfront_move_in_costs,
 )
 
-TYPE_COLORS = ("#2a9d8f", "#467da6", "#e6a166", "#9883b4")
-FURNISHING_COLORS = ("#557b91", "#e59c58")
+TYPE_COLORS = (TEAL, BLUE, "#D08035", "#8F74B7")
 
 
 def budget_figure(zones: pd.DataFrame) -> go.Figure:
@@ -32,7 +33,7 @@ def budget_figure(zones: pd.DataFrame) -> go.Figure:
             strict=True,
         )
     ]
-    segments.append(("Over budget", "over_budget", "#dbe2e7"))
+    segments.append(("Over budget", "over_budget", GREY))
     for label, field, color in segments:
         counts = zones[f"{field}_count"].tolist()
         shares = zones[f"{field}_pct"].tolist()
@@ -51,9 +52,11 @@ def budget_figure(zones: pd.DataFrame) -> go.Figure:
         )
 
     figure.add_scatter(
-        x=[105] * len(names),
+        x=[102] * len(names),
         y=names,
         mode="text",
+        textposition="middle right",
+        cliponaxis=False,
         text=[
             f"{rate:.1f}%" if n else "N/A"
             for rate, n in zip(zones["affordability_pct"], totals, strict=True)
@@ -64,27 +67,36 @@ def budget_figure(zones: pd.DataFrame) -> go.Figure:
     figure.update_layout(
         barmode="stack",
         barnorm="percent",
-        height=365,
-        legend={"orientation": "h", "y": 1.04},
+        height=395,
+        legend={
+            "orientation": "h",
+            "y": 1.02,
+            "yanchor": "bottom",
+            "x": 0.5,
+            "xanchor": "center",
+        },
         xaxis={
-            "range": [0, 112],
+            "range": [0, 103],
             "tickvals": [0, 25, 50, 75, 100],
             "ticksuffix": "%",
-            "title": "Share of all eligible advertisements in each zone",
+            "title": "Share of eligible ads in each zone",
         },
         yaxis={"categoryorder": "array", "categoryarray": names[::-1]},
-        margin={"l": 0, "r": 16, "t": 48, "b": 0},
+        margin={"l": 0, "r": 48, "t": 68, "b": 0},
     )
     return figure
 
 
 def _budget_section(df: pd.DataFrame) -> None:
-    st.sidebar.header("Rent filters")
+    filter_header(
+        "Rent filters", ("rental_budget", "rental_furnishing", "rental_property_type")
+    )
     budget = st.sidebar.slider(
-        "Monthly budget (€/month)",
+        "Monthly budget",
+        format="€%d",
         min_value=400,
         max_value=2000,
-        value=int(DEFAULT_STUDENT_BUDGET_EUR),
+        value=int(DEFAULT_RENTAL_BUDGET_EUR),
         step=50,
         key="rental_budget",
     )
@@ -102,27 +114,25 @@ def _budget_section(df: pd.DataFrame) -> None:
     stats = compute_affordability(selected, budget_eur=budget, furnishing=furnishing)
     excluded = stats.eligible_count - int(zones["eligible_zone_count"].sum())
 
-    st.subheader(f"Monthly rent at or below €{budget:,}")
-    st.caption(
-        "Each bar covers all eligible ads in a zone, including those over budget. "
-        "Colors show affordable ads by type. The figure on the right is their combined share."
-    )
+    st.subheader(f"Rent up to €{budget:,} per month")
     if stats.eligible_count:
         st.caption(
-            f"Across the selection: {stats.affordable_count:,} of {stats.eligible_count:,} ads "
-            f"with positive rent are affordable ({stats.affordability_pct:.1f}%). "
-            f"Zone chart exclusions for unknown zone or property type: {excluded:,}."
+            f"{stats.affordable_count:,} of {stats.eligible_count:,} eligible ads are within budget "
+            f"({stats.affordability_pct:.1f}%). "
+            + (
+                f"Excluded from the chart for unknown zone or property type: {excluded:,}."
+                if excluded
+                else ""
+            )
         )
     else:
-        st.info(
-            "No eligible advertisements match these filters. Affordable share: N/A."
-        )
+        st.info("No eligible ads match these filters. Affordability is N/A.")
     if not zones["eligible_zone_count"].any() and stats.eligible_count:
-        st.info("No eligible advertisements have both a known zone and property type.")
-    st.plotly_chart(budget_figure(zones), width="stretch", key="rental_zones")
+        st.info("This selection has no ads with both a known zone and property type.")
+    show_chart(budget_figure(zones), "rental_zones")
     st.caption(
-        "‘All’ keeps unknown furnishing statuses. Select one property type to see its "
-        "within-type rate. N/A means no eligible ads in the zone."
+        "The right-hand percentage combines all affordable types. Select a type for its own rate. "
+        "N/A means no eligible ads. “All” includes unknown furnishing."
     )
 
 
@@ -145,11 +155,12 @@ def move_in_figure(groups: pd.DataFrame) -> go.Figure:
         else:
             text = "Small sample" if row.eligible_complete_count else "N/A"
         figure.add_annotation(
-            x=months or 0,
+            x=1,
+            xref="paper",
             y=label,
             text=text,
-            xanchor="left",
-            xshift=7,
+            xanchor="right",
+            yshift=28,
             showarrow=False,
         )
     figure.add_bar(
@@ -164,10 +175,11 @@ def move_in_figure(groups: pd.DataFrame) -> go.Figure:
         ),
     )
     figure.update_layout(
-        height=190,
+        height=218,
+        bargap=0.56,
         xaxis={"title": "Median upfront cost in months of rent", "rangemode": "tozero"},
         yaxis={"autorange": "reversed", "type": "category"},
-        margin={"l": 0, "t": 5, "r": 185, "b": 0},
+        margin={"l": 0, "t": 24, "r": 12, "b": 0},
     )
     return figure
 
@@ -175,9 +187,8 @@ def move_in_figure(groups: pd.DataFrame) -> go.Figure:
 def _move_in_section(df: pd.DataFrame) -> None:
     st.subheader("Upfront move-in costs")
     st.caption(
-        "All listings in the snapshot, independent of the rent filters. "
-        "Each ad's upfront cost includes first month's rent, deposit and agency fees. "
-        "Known zero fees count. Missing costs are excluded."
+        "First month’s rent, deposit and agency fees across the full snapshot. "
+        "Known zero fees count. Rent filters apply only to the chart above."
     )
     overall, groups = summarize_upfront_move_in_costs(df)
     complete = int(groups["eligible_complete_count"].sum())
@@ -194,15 +205,15 @@ def _move_in_section(df: pd.DataFrame) -> None:
         st.caption(
             f"Medians require at least {DEFAULT_MIN_GROUP_SIZE} complete ads per group."
         )
-    st.plotly_chart(move_in_figure(groups), width="stretch", key="rental_move_in")
+    show_chart(move_in_figure(groups), "rental_move_in")
 
 
 def render_rental_affordability(df: pd.DataFrame) -> None:
     """Apply the rent controls only to the budget comparison."""
-    st.header("Rental Affordability")
     if df.empty:
         st.info("This snapshot contains no advertisements.")
         return
-    _budget_section(df)
-    st.divider()
-    _move_in_section(df)
+    with st.container(border=True, gap="xsmall"):
+        _budget_section(df)
+    with st.container(border=True, gap="xsmall"):
+        _move_in_section(df)

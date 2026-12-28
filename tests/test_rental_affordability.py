@@ -56,14 +56,20 @@ def run_with_charts(app):
 
 
 def open_rental(app):
-    app.sidebar.radio[0].set_value("Rental Affordability")
+    app.sidebar.button(key="nav_Rental Affordability").click()
     return run_with_charts(app)
 
 
 def test_navigation_budget_boundary_and_cache(dashboard, listings, monkeypatch):
     app = dashboard(listings)
-    assert app.sidebar.radio[0].value == "Market Overview"
-    assert len(app.tabs) == 4 and len(app.metric) == 5
+    assert [button.label for button in app.sidebar.button[:3]] == [
+        "Market Overview",
+        "Rental Affordability",
+        "Adjusted Rental Prices",
+    ]
+    assert app.title[0].value == "Market Overview"
+    assert not app.sidebar.radio
+    assert len(app.get("plotly_chart")) == 2 and len(app.metric) == 5
     assert not app.sidebar.slider
     monkeypatch.setattr(
         pd, "read_parquet", lambda *args, **kwargs: pytest.fail("Dataset reloaded")
@@ -91,8 +97,10 @@ def test_navigation_budget_boundary_and_cache(dashboard, listings, monkeypatch):
     assert updated.data[0].x[0] == 0
     assert updated.data[-1].text[0] == "50.0%"
     assert list(updated.data[0].customdata[0]) == [0, 4]
-    app.sidebar.radio[0].set_value("Market Overview").run()
-    assert not app.exception and len(app.tabs) == 4
+    app.sidebar.button(key="reset_filters").click().run()
+    assert app.sidebar.slider(key="rental_budget").value == 800
+    app.sidebar.button(key="nav_Market Overview").click().run()
+    assert not app.exception and len(app.get("plotly_chart")) == 2
     assert app.metric[0].value == "8"
     assert all(widget.key != "rental_budget" for widget in app.sidebar.slider)
 

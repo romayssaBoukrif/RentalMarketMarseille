@@ -17,6 +17,10 @@ from rentalmarketmarseille.kpis import (
     compute_dpe_fg_share,
     compute_headline_kpis,
     summarize_by_arrondissement,
+    summarize_by_portal,
+    summarize_by_property_type,
+    summarize_by_zone,
+    summarize_dpe_distribution,
 )
 
 ENTRY_POINT = Path(__file__).resolve().parents[1] / "app" / "streamlit_app.py"
@@ -151,7 +155,14 @@ def test_overview_updates_and_resets_without_reloading(
 ):
     app = dashboard(listings)
     assert not app.error
-    assert len(app.tabs) == 4
+    assert len(app.get("plotly_chart")) == 2
+    assert [card.label for card in app.metric] == [
+        "Advertisements",
+        "Median rent / month",
+        "Median rent / m²",
+        "Median surface",
+        "DPE :orange[F] / :red[G] share",
+    ]
     assert not app.sidebar.number_input
     assert all(
         "budget" not in column.lower() and "afford" not in column.lower()
@@ -160,8 +171,8 @@ def test_overview_updates_and_resets_without_reloading(
     )
     assert [card.value for card in app.metric] == [
         "6",
-        "750.00 €/month",
-        "20.00 €/m²",
+        "750.00 €",
+        "20.00 €",
         "37.5 m²",
         "50.0%",
     ]
@@ -175,9 +186,9 @@ def test_overview_updates_and_resets_without_reloading(
         for caption in app.caption
     )
     assert [item.value for item in app.sidebar.markdown] == [
-        "**Data mode:** Live  \n**Last publication:** 05 December 2026"
+        "**Data mode:** Live  \n**Published:** 05 Dec 2026"
     ]
-    assert not app.sidebar.caption
+    assert [item.value for item in app.sidebar.caption] == ["Location", "Property"]
     monkeypatch.setattr(
         pd, "read_parquet", lambda *args, **kwargs: pytest.fail("Cache miss")
     )
@@ -185,25 +196,26 @@ def test_overview_updates_and_resets_without_reloading(
     assert not app.exception
     assert [card.value for card in app.metric] == [
         "2",
-        "650.00 €/month",
-        "20.00 €/m²",
+        "650.00 €",
+        "20.00 €",
         "32.5 m²",
         "0.0%",
     ]
-    portals = app.dataframe[-1].value
-    assert portals["Ads"].tolist() == [0, 2, 0]
-    assert portals["Sample"].tolist() == ["No ads", "Small", "No ads"]
-    assert portals["Rent (€/month)"].isna().all()
-    assert app.dataframe[-1].proto.placeholder == "N/A"
-    assert portals["Share (%)"].tolist() == [0, 100, 0]
+    assert app.dataframe[0].value["Ads"].sum() == 2
+    assert app.dataframe[0].value["Rent (\u20ac/month)"].isna().all()
+    assert app.dataframe[0].proto.placeholder == "N/A"
+    portals = summarize_by_portal(listings.loc[listings["source_site"] == "pap"])
+    assert portals["listing_count"].tolist() == [0, 2, 0]
+    assert not portals["meets_min_sample"].any()
+    assert portals["share_of_listings_pct"].tolist() == [0, 100, 0]
     assert any("Small selection" in warning.value for warning in app.warning)
     app.sidebar.multiselect(key="market_arrondissement").select(8).run()
     assert not app.exception
     assert app.metric[0].value == "0"
     assert all(card.value == "N/A" for card in app.metric[1:])
     assert "No advertisements match" in app.info[0].value
-    assert len(app.tabs) == 0
-    app.sidebar.button[0].click().run()
+    assert not app.get("plotly_chart")
+    app.sidebar.button(key="reset_filters").click().run()
     assert not app.exception
     assert app.metric[0].value == "6"
     assert app.metric[-1].value == "50.0%"
@@ -228,12 +240,12 @@ def test_filtered_charts_and_tables_use_the_same_eligible_ads(
     assert not app.exception
     assert [card.value for card in app.metric] == [
         str(DEFAULT_MIN_GROUP_SIZE),
-        "880.00 €/month",
-        "22.00 €/m²",
+        "880.00 €",
+        "22.00 €",
         "40.0 m²",
         "100.0%",
     ]
-    assert len(app.dataframe) == 8
+    assert len(app.dataframe) == 1
     for table in app.dataframe:
         rows = table.value
         assert rows["Ads"].sum() == DEFAULT_MIN_GROUP_SIZE
@@ -242,23 +254,33 @@ def test_filtered_charts_and_tables_use_the_same_eligible_ads(
         assert observed["Price (€/m²)"].tolist() == [22]
 
     figures = {call.kwargs["key"]: call.args[0] for call in charts.call_args_list}
-    for field, category in (
-        ("arrondissement", "8"),
-        ("urban_zone", overview.ZONE_SHORT_LABELS[ZONE_ORDER[0]]),
-        ("property_type_label", "T2"),
-        ("surface_band", "25-40"),
-        ("dpe_grade", "G"),
-        ("source_site", "Bienici"),
+    assert set(figures) == {"market_chart_surface_band", "market_furnishing_zones"}
+    rents, prices = figures["market_chart_surface_band"].data
+    index = list(rents.x).index("25-40")
+    assert sum(rents.customdata) == rents.customdata[index] == DEFAULT_MIN_GROUP_SIZE
+    assert rents.y[index] == 880 and prices.y[index] == 22
+    assert all(pd.isna(v) for i, v in enumerate(rents.y) if i != index)
+    sizes_no, sizes_yes, prices_no, prices_yes = figures["market_furnishing_zones"].data
+    assert sizes_yes.x[0] == 40 and prices_yes.x[0] == 22
+    assert sizes_yes.customdata[0] == DEFAULT_MIN_GROUP_SIZE
+    assert all(pd.isna(v) for v in (*sizes_no.x, *prices_no.x))
+
+    selected = sample.loc[sample["price_total_eur"].eq(880)]
+    for summary in (
+        summarize_by_arrondissement(selected),
+        summarize_by_zone(selected),
+        summarize_by_property_type(selected),
+        summarize_by_portal(selected),
+        summarize_dpe_distribution(selected)[0],
     ):
-        figure = figures[f"market_chart_{field}"]
-        counts, rents, prices = figure.data
-        index = list(counts.y).index(category)
-        assert sum(counts.x) == counts.x[index] == DEFAULT_MIN_GROUP_SIZE
-        assert rents.x[index] == 880 and prices.x[index] == 22
-        assert all(pd.isna(v) for i, v in enumerate(rents.x) if i != index)
-    grades = figures["market_chart_dpe_grade"].data[0]
-    assert tuple(grades.y) == DPE_ORDER
-    assert tuple(grades.marker.color) == tuple(overview.DPE_COLORS.values())
+        assert summary["listing_count"].sum() == DEFAULT_MIN_GROUP_SIZE
+        assert summary.loc[summary["meets_min_sample"], "median_rent_eur"].tolist() == [
+            880
+        ]
+        assert summary.loc[
+            summary["meets_min_sample"], "median_price_per_m2"
+        ].tolist() == [22]
+    assert tuple(summarize_dpe_distribution(selected)[0]["dpe_grade"]) == DPE_ORDER
 
 
 def test_ineligible_ad_does_not_inflate_counts_or_dpe_denominator(dashboard, listings):
@@ -308,14 +330,14 @@ def test_sidebar_publication_summary(dashboard, listings, mode, sources, expecte
         finished_at="2026-06-15T12:30:00Z",
     )
     assert app.sidebar.markdown[0].value == (
-        f"**Data mode:** {expected}  \n**Last publication:** 15 June 2026"
+        f"**Data mode:** {expected}  \n**Published:** 15 Jun 2026"
     )
 
 
 def test_empty_publication(dashboard, listings):
     app = dashboard(listings.iloc[:0])
     assert "no advertisements" in app.info[0].value
-    assert not app.tabs
+    assert not app.get("plotly_chart")
 
 
 def test_missing_categories_are_selectable_and_counted(dashboard, listings):
@@ -324,9 +346,13 @@ def test_missing_categories_are_selectable_and_counted(dashboard, listings):
     app.sidebar.multiselect(key="market_property_type_label").select("Unknown").run()
     assert not app.exception
     assert app.metric[0].value == "1"
-    for table in (app.dataframe[0], app.dataframe[1], app.dataframe[3]):
-        assert table.value.iloc[-1, 0] == "Unknown"
-        assert table.value["Ads"].sum() == 1
+    assert app.dataframe[0].value["Ads"].sum() == 1
+    assert all(
+        widget.value == ["Unknown"]
+        for widget in app.sidebar.multiselect
+        if widget.key in ("market_urban_zone", "market_property_type_label")
+    )
+    assert any("Unknown furnishing" in item.value for item in app.caption)
 
 
 def test_fingerprint_mismatch_stops_before_rendering(dashboard, listings, tmp_path):
@@ -338,4 +364,4 @@ def test_fingerprint_mismatch_stops_before_rendering(dashboard, listings, tmp_pa
     app.run()
     assert not app.exception
     assert "fingerprint" in app.error[0].value.lower()
-    assert not app.metric and not app.tabs
+    assert not app.metric and not app.get("plotly_chart")

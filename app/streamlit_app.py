@@ -13,6 +13,7 @@ import pandas as pd
 import streamlit as st
 from market_overview import render_market_overview
 from rental_affordability import render_rental_affordability
+from rental_comparisons import render_rental_comparisons
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = PROJECT_ROOT / "config.toml"
@@ -121,20 +122,39 @@ def _render_sidebar_metadata(metadata: dict[str, Any]) -> None:
     published = pd.to_datetime(
         metadata.get("published_at") or metadata.get("finished_at"), errors="coerce"
     )
-    date = published.strftime("%d %B %Y") if pd.notna(published) else "N/A"
-    st.sidebar.markdown(f"**Data mode:** {label}  \n**Last publication:** {date}")
+    date = published.strftime("%d %b %Y") if pd.notna(published) else "N/A"
+    st.sidebar.container(border=True).markdown(
+        f"**Data mode:** {label}  \n**Published:** {date}"
+    )
+
+
+def _navigation() -> str:
+    pages = {
+        "Market Overview": ":material/dashboard:",
+        "Rental Affordability": ":material/account_balance_wallet:",
+        "Adjusted Rental Prices": ":material/compare_arrows:",
+    }
+    active = st.session_state.setdefault("market_section", "Market Overview")
+    st.sidebar.subheader(":primary[:material/apartment:] Marseille Rental Market")
+    with st.sidebar.container(gap="xsmall"):
+        for title, icon in pages.items():
+            st.button(
+                title,
+                key=f"nav_{title}",
+                icon=icon,
+                type="primary" if active == title else "tertiary",
+                width="stretch",
+                on_click=st.session_state.update,
+                kwargs={"market_section": title},
+            )
+    return active
 
 
 def main() -> None:
     st.set_page_config(
         page_title="Marseille Rental Market",
-        page_icon="ðŸ ",
+        page_icon=":material/apartment:",
         layout="wide",
-    )
-    st.title("Marseille Rental Market Observatory")
-    st.caption(
-        "This snapshot covers observed advertisements. A dwelling may appear on several "
-        "portals, and the listings cover only part of the Marseille rental market."
     )
 
     try:
@@ -160,14 +180,19 @@ def main() -> None:
         st.error(f"Dataset validation failed: {exc}")
         st.stop()
 
-    section = st.sidebar.radio(
-        "View", ("Market Overview", "Rental Affordability"), key="market_section"
-    )
-    _render_sidebar_metadata(metadata)
+    section = _navigation()
+    st.title(section)
     if section == "Rental Affordability":
         render_rental_affordability(df)
+    elif section == "Adjusted Rental Prices":
+        render_rental_comparisons(df, cache_key)
     else:
+        st.caption(
+            "This snapshot covers part of Marseille’s rental market. Several advertisements "
+            "may refer to the same dwelling."
+        )
         render_market_overview(df)
+    _render_sidebar_metadata(metadata)
 
 
 if __name__ == "__main__":
