@@ -1,4 +1,4 @@
-name: Refresh validated dataset
+﻿name: Refresh validated dataset
 
 on:
   workflow_dispatch:
@@ -49,6 +49,23 @@ jobs:
         run: |
           uv run python -m rentalmarketmarseille.refresh prepare \
             --source "$SOURCE_MODE" --output "${RUNNER_TEMP}/validated-dataset"
+      - name: Run monitoring and drift checks
+        id: monitoring
+        run: |
+          uv run python -m rentalmarketmarseille.monitoring_cli \
+            --artifact "${RUNNER_TEMP}/validated-dataset" \
+            --reference data/published \
+            --output "${RUNNER_TEMP}/monitoring-report"
+      - name: Upload monitoring diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: monitoring-report
+          path: |
+            ${{ runner.temp }}/monitoring-report/monitoring.json
+            ${{ runner.temp }}/monitoring-report/monitoring.html
+          retention-days: 14
+          if-no-files-found: warn
       - name: Upload validated output
         uses: actions/upload-artifact@v4
         with:
@@ -82,14 +99,20 @@ jobs:
         with:
           name: validated-dataset
           path: ${{ runner.temp }}/validated-dataset
+      - name: Download monitoring report
+        uses: actions/download-artifact@v4
+        with:
+          name: monitoring-report
+          path: ${{ runner.temp }}/monitoring-report
       - name: Verify and prepare stable publication
         run: |
           uv run python -m rentalmarketmarseille.refresh publish \
             --artifact "${RUNNER_TEMP}/validated-dataset" --output data/published
+          cp "${RUNNER_TEMP}/monitoring-report/monitoring.json" data/published/monitoring.json
       - name: Commit and push changed publication
         shell: bash
         run: |
-          git add -- data/published/marseille_analysis_ready.parquet data/published/metadata.json
+          git add -- data/published/marseille_analysis_ready.parquet data/published/metadata.json data/published/monitoring.json
           if git diff --cached --quiet --exit-code; then
             echo 'Publication is unchanged.'
             exit 0
@@ -97,5 +120,5 @@ jobs:
           git -c user.name='github-actions[bot]' \
             -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -m 'Refresh validated Marseille dataset' -- \
-            data/published/marseille_analysis_ready.parquet data/published/metadata.json
+            data/published/marseille_analysis_ready.parquet data/published/metadata.json data/published/monitoring.json
           git push origin HEAD:refs/heads/main
