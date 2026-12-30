@@ -110,12 +110,12 @@ commercial_types = [
     "garages",
     "parking",
     "entrepot",
-    "entrepôt",
+    "entrepÃ´t",
     "boutique",
     "terrain"
 ]
 
-commercial_title_pattern = '^(?:à louer\s+|location\s+(?:de\s+)?|louer\s+)?(?:bureaux?\b|commerces?\b|(?:local|locaux)\b|atelier\b|garage\b|parking\b|entrep[oô]t\b|boutique\b|terrain\b)'
+commercial_title_pattern = '^(?:Ã  louer\s+|location\s+(?:de\s+)?|louer\s+)?(?:bureaux?\b|commerces?\b|(?:local|locaux)\b|atelier\b|garage\b|parking\b|entrep[oÃ´]t\b|boutique\b|terrain\b)'
 
 [monitoring]
 required_sources = ["bienici", "pap", "paruvendu"]
@@ -128,7 +128,7 @@ warn_drop_rate = 0.15
 max_duplicate_candidate_rate = 0.30
 max_estimated_charges_rate = 0.60
 max_missing_rate = 0.05
-key_columns = ["rent_eur", "surface_m2", "price_per_m2", "arrondissement"]
+key_columns = ["price_total_eur", "surface_m2", "price_per_m2", "arrondissement"]
 
 [monitoring.min_source_rows]
 bienici = 200

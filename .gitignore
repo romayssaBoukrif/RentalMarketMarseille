@@ -1,4 +1,4 @@
-# Environments & secrets
+﻿# Environments & secrets
 .venv/
 venv/
 .env
@@ -28,6 +28,7 @@ data/interim/
 /data/published/*
 !/data/published/marseille_analysis_ready.parquet
 !/data/published/metadata.json
+!/data/published/monitoring.json
 mlruns/
 mlflow.db
 *.sqlite
@@ -38,3 +39,6 @@ mlflow.db
 Thumbs.db
 .vscode/
 .idea/
+
+# Generated monitoring HTML reports (keep compact JSON tracked when published)
+reports/*.html
