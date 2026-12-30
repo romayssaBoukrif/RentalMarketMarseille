@@ -1,9 +1,36 @@
 [theme]
-base = "light"
-primaryColor = "#1f6f8b"
-backgroundColor = "#ffffff"
-secondaryBackgroundColor = "#f4f7f9"
-textColor = "#1a242f"
+baseRadius = "0.65rem"
+buttonRadius = "0.55rem"
+headingFontSizes = ["2rem", "1.5rem", "1.15rem", "1rem", "1rem", "1rem"]
+headingFontWeights = [700, 650, 600, 600, 600, 600]
+metricValueFontSize = "1.65rem"
+metricValueFontWeight = 600
+paddingTop = "0.5rem"
+paddingBottom = "2rem"
+showWidgetBorder = true
+showSidebarBorder = true
+
+[theme.sidebar]
+headingFontSizes = ["1.35rem", "1.1rem", "1rem", "1rem", "1rem", "1rem"]
+paddingTop = "0.5rem"
+
+[theme.light]
+primaryColor = "#006E71"
+backgroundColor = "#FAFCFD"
+secondaryBackgroundColor = "#EFF5F7"
+textColor = "#132F43"
+borderColor = "#C7D7DF"
+linkColor = "#00686B"
+chartCategoricalColors = ["#256E99", "#07827C", "#C7631B", "#8067A9", "#748594"]
+
+[theme.dark]
+primaryColor = "#148083"
+backgroundColor = "#0C1C29"
+secondaryBackgroundColor = "#142D3B"
+textColor = "#E6F1F4"
+borderColor = "#395765"
+linkColor = "#68D8CD"
+chartCategoricalColors = ["#69B3E1", "#49C4B7", "#F5AB62", "#B6A1DD", "#98A9B6"]
 
 [server]
 headless = true

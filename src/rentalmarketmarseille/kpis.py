@@ -26,6 +26,11 @@ from typing import Literal
 import numpy as np
 import pandas as pd
 import statsmodels.formula.api as smf
+from patsy import build_design_matrices
+from scipy.stats import norm
+from statsmodels.regression.linear_model import RegressionResultsWrapper
+
+from .integration import SOURCES
 
 FurnishingFilter = Literal["all", "furnished", "unfurnished"]
 
@@ -50,7 +55,8 @@ DPE_ORDER: tuple[str, ...] = ("A", "B", "C", "D", "E", "F", "G")
 SURFACE_BAND_BINS: tuple[float, ...] = (0.0, 25.0, 40.0, 60.0, 80.0, np.inf)
 SURFACE_BAND_LABELS: tuple[str, ...] = ("<=25", "25-40", "40-60", "60-80", ">80")
 
-DEFAULT_STUDENT_BUDGET_EUR: float = 800.0
+DEFAULT_RENTAL_BUDGET_EUR: float = 800.0
+DEFAULT_STUDENT_BUDGET_EUR = DEFAULT_RENTAL_BUDGET_EUR
 DEFAULT_MIN_GROUP_SIZE: int = 5
 
 
@@ -71,7 +77,7 @@ class HeadlineKPIs:
 
 @dataclass(frozen=True)
 class AffordabilityResult:
-    """Student-budget affordability metrics with explicit denominator."""
+    """Rental affordability metrics with explicit denominator."""
 
     budget_eur: float
     furnishing_filter: FurnishingFilter
@@ -117,6 +123,13 @@ def _apply_furnishing_filter(
     )
 
 
+def within_budget_mask(prices: pd.Series, budget_eur: float) -> pd.Series:
+    """Select positive monthly rents up to and including the budget."""
+    return pd.to_numeric(prices, errors="coerce").between(
+        0, budget_eur, inclusive="right"
+    )
+
+
 def compute_affordability(
     df: pd.DataFrame,
     *,
@@ -125,7 +138,7 @@ def compute_affordability(
     urban_zone: str | None = None,
     property_type_label: str | None = None,
 ) -> AffordabilityResult:
-    """Compute student-budget affordability (% of eligible observed listings).
+    """Compute rental affordability (% of eligible observed listings).
 
     Definition
     ----------
@@ -169,7 +182,7 @@ def compute_affordability(
             affordability_pct=float("nan"),
         )
 
-    affordable = int(sub["price_total_eur"].le(budget_eur).sum())
+    affordable = int(within_budget_mask(sub["price_total_eur"], budget_eur).sum())
     over_budget = eligible - affordable
     pct = round(100.0 * affordable / eligible, 2)
     return AffordabilityResult(
@@ -393,7 +406,7 @@ def compute_budget_affordability_by_zone(
     budget_eur: float = DEFAULT_STUDENT_BUDGET_EUR,
     furnishing: FurnishingFilter = "all",
 ) -> pd.DataFrame:
-    """Compute zone-level student budget composition preserving zone denominators.
+    """Compute monthly rental budget composition preserving zone denominators.
 
     Mirrors ``visualisation.ipynb``: for each zone, after applying the optional
     furnishing filter, the denominator ``eligible_zone_count`` is ALL valid
@@ -419,7 +432,9 @@ def compute_budget_affordability_by_zone(
     for zone in ZONE_ORDER:
         zone_sub = sub.loc[sub["urban_zone"].eq(zone)]
         den = len(zone_sub)
-        under = zone_sub.loc[zone_sub["price_total_eur"].le(budget_eur)]
+        under = zone_sub.loc[
+            within_budget_mask(zone_sub["price_total_eur"], budget_eur)
+        ]
         aff_count = len(under)
         over_count = den - aff_count
 
@@ -642,22 +657,47 @@ def summarize_charges_and_amenities(df: pd.DataFrame) -> dict[str, object]:
     }
 
 
-def fit_adjusted_zone_ancova(
-    df: pd.DataFrame,
-    *,
-    property_type_label: str = "Studio / T1",
-    surface_m2: float = 23.0,
-    is_furnished: int = 1,
-    dpe_class: str = "C",
-) -> tuple[pd.DataFrame, dict[str, float | int]]:
-    """Estimate HC3-robust log-rent ANCOVA predictions across Marseille zones.
+@dataclass(frozen=True)
+class ZoneAncova:
+    """One HC3 fit and the complete cases defining its reference population."""
 
-    Mirrors ``visualisation.ipynb`` Cell 25: fits
-    ``np.log(price_total_eur) ~ surface_centered * C(urban_zone) +
-    C(property_type_label) + C(is_furnished_binary) + C(dpe_class)``
-    on complete cases and predicts standardized rent (EUR/month) with 95% CIs
-    for an identical reference apartment across all 5 zones.
-    """
+    model: RegressionResultsWrapper
+    complete: pd.DataFrame
+    reference_surface_m2: float
+    zones: tuple[str, ...]
+
+    def profile_grid(
+        self,
+        zones: tuple[str, ...],
+        surfaces: float | np.ndarray,
+        property_type_label: str,
+        is_furnished: int,
+        dpe_class: str,
+    ) -> pd.DataFrame:
+        """Build prediction inputs with the original model's surface centering."""
+        profile = {
+            "property_type_label": property_type_label,
+            "is_furnished_binary": float(is_furnished),
+            "dpe_class": dpe_class.upper(),
+        }
+        for column, value in profile.items():
+            if not self.complete[column].eq(value).any():
+                raise ValueError(f"Unsupported profile: {column} = {value}.")
+        if not all(zone in self.zones for zone in zones):
+            raise ValueError("A selected zone has no complete observations.")
+        if not np.isfinite(surfaces).all() or np.any(np.asarray(surfaces) <= 0):
+            raise ValueError("Surface must be positive and finite.")
+        return pd.DataFrame(
+            {
+                **profile,
+                "urban_zone": zones,
+                "surface_centered": np.log(surfaces / self.reference_surface_m2),
+            }
+        )
+
+
+def fit_zone_ancova_model(df: pd.DataFrame) -> ZoneAncova:
+    """Fit the notebook's log-rent model once for both adjusted comparisons."""
     cols = (
         "price_total_eur",
         "surface_m2",
@@ -667,9 +707,21 @@ def fit_adjusted_zone_ancova(
         "dpe_class",
     )
     _require_columns(df, cols)
-    comp = df.dropna(subset=list(cols)).copy()
-    comp = comp.loc[comp["price_total_eur"].gt(0.0) & comp["surface_m2"].gt(0.0)].copy()
-    if len(comp) < 15 or comp["urban_zone"].nunique() < 2:
+    comp = df.loc[:, list(cols)].dropna().copy()
+    for column in ("price_total_eur", "surface_m2", "is_furnished_binary"):
+        comp[column] = pd.to_numeric(comp[column], errors="coerce").astype(float)
+    comp = comp.loc[
+        comp["price_total_eur"].gt(0)
+        & np.isfinite(comp["price_total_eur"])
+        & comp["surface_m2"].gt(0)
+        & np.isfinite(comp["surface_m2"])
+        & comp["is_furnished_binary"].isin([0, 1])
+    ].copy()
+    for column in ("urban_zone", "property_type_label", "dpe_class"):
+        comp[column] = comp[column].astype(object)
+    observed = set(comp["urban_zone"])
+    present_zones = tuple(z for z in ZONE_ORDER if z in observed)
+    if len(comp) < 15 or len(present_zones) < 2:
         raise ValueError(
             "Insufficient complete multi-zone cases to fit the adjusted ANCOVA model."
         )
@@ -683,19 +735,43 @@ def fit_adjusted_zone_ancova(
         data=comp,
     ).fit(cov_type="HC3")
 
-    present_zones = [z for z in ZONE_ORDER if z in set(comp["urban_zone"])]
-    pred_grid = pd.DataFrame(
-        {
-            "urban_zone": present_zones,
-            "property_type_label": property_type_label,
-            "is_furnished_binary": float(is_furnished),
-            "dpe_class": dpe_class.upper(),
-            "surface_m2": float(surface_m2),
-        }
+    if model.df_resid <= 0 or model.model.rank < model.model.exog.shape[1]:
+        raise ValueError(
+            "Insufficient independent observations for the adjusted model."
+        )
+    if (
+        not np.isfinite(model.params).all()
+        or not np.isfinite(model.cov_params()).all().all()
+    ):
+        raise ValueError(
+            "The adjusted model has non-finite coefficients or uncertainty."
+        )
+    return ZoneAncova(model, comp, ref_surface, present_zones)
+
+
+def fit_adjusted_zone_ancova(
+    df: pd.DataFrame | ZoneAncova,
+    *,
+    property_type_label: str = "Studio / T1",
+    surface_m2: float = 23.0,
+    is_furnished: int = 1,
+    dpe_class: str = "C",
+) -> tuple[pd.DataFrame, dict[str, float | int]]:
+    """Estimate monthly rent and robust 95% intervals for an identical profile."""
+    fit = df if isinstance(df, ZoneAncova) else fit_zone_ancova_model(df)
+    model, comp, ref_surface = fit.model, fit.complete, fit.reference_surface_m2
+    present_zones = fit.zones
+    pred_grid = fit.profile_grid(
+        present_zones, float(surface_m2), property_type_label, is_furnished, dpe_class
     )
-    pred_grid["surface_centered"] = np.log(pred_grid["surface_m2"] / ref_surface)
 
     summary = model.get_prediction(pred_grid).summary_frame(alpha=0.05)
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        rents = np.exp(summary[["mean", "mean_ci_lower", "mean_ci_upper"]].to_numpy())
+    if not np.isfinite(rents).all() or (rents <= 0).any():
+        raise ValueError(
+            "The model cannot estimate finite rents and intervals for this profile."
+        )
     rows: list[dict[str, object]] = []
     for idx, zone in enumerate(present_zones):
         exact_support = int(
@@ -710,13 +786,9 @@ def fit_adjusted_zone_ancova(
             {
                 "urban_zone": zone,
                 "zone_short": ZONE_SHORT_LABELS.get(zone, zone),
-                "adjusted_rent_eur": round(float(np.exp(summary["mean"].iloc[idx])), 2),
-                "ci_95_lower_eur": round(
-                    float(np.exp(summary["mean_ci_lower"].iloc[idx])), 2
-                ),
-                "ci_95_upper_eur": round(
-                    float(np.exp(summary["mean_ci_upper"].iloc[idx])), 2
-                ),
+                "adjusted_rent_eur": round(float(rents[idx, 0]), 2),
+                "ci_95_lower_eur": round(float(rents[idx, 1]), 2),
+                "ci_95_upper_eur": round(float(rents[idx, 2]), 2),
                 "exact_profile_support": exact_support,
             }
         )
@@ -727,6 +799,61 @@ def fit_adjusted_zone_ancova(
         "reference_surface_m2": round(ref_surface, 2),
     }
     return pd.DataFrame(rows), diagnostics
+
+
+def compute_adjusted_rent_gap(
+    df: pd.DataFrame | ZoneAncova,
+    *,
+    zone_a: str,
+    zone_b: str,
+    property_type_label: str = "Studio / T1",
+    is_furnished: int = 1,
+    dpe_class: str = "C",
+) -> pd.DataFrame:
+    """Return 100 × (rent A / rent B − 1) and pointwise HC3 intervals."""
+    if zone_a == zone_b:
+        raise ValueError("Choose two different zones.")
+    fit = df if isinstance(df, ZoneAncova) else fit_zone_ancova_model(df)
+    comp = fit.complete
+    typical = comp.loc[
+        comp["property_type_label"].eq(property_type_label), "surface_m2"
+    ]
+    if typical.empty:
+        raise ValueError(f"Unsupported property type: {property_type_label}.")
+    low, high = typical.quantile([0.10, 0.90])
+    if high <= max(10, low):
+        raise ValueError("Insufficient surface variation for this property type.")
+    sizes = np.linspace(max(10, low), high, 45)
+    grid = fit.profile_grid(
+        (zone_a,) * len(sizes) + (zone_b,) * len(sizes),
+        np.tile(sizes, 2),
+        property_type_label,
+        is_furnished,
+        dpe_class,
+    )
+    design = fit.model.model.data.model_spec
+    matrix = np.asarray(build_design_matrices([design], grid)[0])
+    first, second = np.split(matrix, 2)
+    contrast = first - second
+    log_ratio = contrast @ fit.model.params.to_numpy()
+    # Each row uses the full joint covariance of both zone predictions.
+    variance = np.einsum(
+        "ij,jk,ik->i", contrast, fit.model.cov_params().to_numpy(), contrast
+    )
+    margin = norm.ppf(0.975) * np.sqrt(np.maximum(variance, 0.0))
+    with np.errstate(over="ignore", invalid="ignore"):
+        gaps = 100 * np.expm1(
+            np.column_stack([log_ratio, log_ratio - margin, log_ratio + margin])
+        )
+    if not np.isfinite(gaps).all():
+        raise ValueError(
+            "The model cannot estimate a finite gap and interval for these zones."
+        )
+    result = pd.DataFrame(
+        gaps, columns=["gap_pct", "ci_95_lower_pct", "ci_95_upper_pct"]
+    )
+    result.insert(0, "surface_m2", sizes)
+    return result
 
 
 def compute_dpe_fg_share(
@@ -776,12 +903,14 @@ def summarize_by_portal(
     *,
     budget_eur: float = DEFAULT_STUDENT_BUDGET_EUR,
     min_group_size: int = DEFAULT_MIN_GROUP_SIZE,
-    portals: tuple[str, ...] = ("Bienici", "PAP", "ParuVendu"),
+    portals: tuple[str, ...] = SOURCES,
 ) -> pd.DataFrame:
     """Summarize advertisement counts, shares, and medians by source portal."""
     _require_columns(df, ("source_site",))
+    labels = {portal.casefold(): portal for portal in portals}
+    sites = df["source_site"].astype("string").str.strip().str.casefold()
     summary = summarize_by_group(
-        df,
+        df.assign(source_site=sites.map(labels)),
         "source_site",
         categories=portals,
         budget_eur=budget_eur,

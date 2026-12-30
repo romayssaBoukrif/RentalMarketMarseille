@@ -21,6 +21,18 @@ uv python install 3.12
 uv sync --locked
 ```
 
+## Application
+
+Open the dashboard with a published snapshot or a successful local pipeline run.
+
+```bash
+uv run streamlit run app/streamlit_app.py
+```
+
+**Market Overview** compares rents by surface and furnishing. **Rental Affordability**
+compares monthly budgets and upfront costs. **Adjusted Rental Prices** compares
+zones for a fixed profile or across surfaces. [KPI definitions](docs/kpis.md)
+
 ## Run the Pipeline
 
 ```text
