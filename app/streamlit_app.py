@@ -79,7 +79,13 @@ def resolve_publication_paths() -> tuple[Path, Path, str]:
             f"Invalid pointer contract in {pointer_path}: missing dataset_path or metadata_path."
         )
 
-    return processed_dir / dataset_rel, processed_dir / metadata_rel, "processed"
+    dataset = processed_dir / dataset_rel
+    metadata = processed_dir / metadata_rel
+    if dataset.parent != metadata.parent or (
+        pointer.get("run_id") and pointer["run_id"] != metadata.parent.name
+    ):
+        raise ValueError("Local files must belong to the same processed run.")
+    return dataset, metadata, "processed"
 
 
 def _read_metadata(metadata_path: Path) -> dict[str, Any]:
@@ -92,7 +98,7 @@ def _read_metadata(metadata_path: Path) -> dict[str, Any]:
 @st.cache_data(ttl=CACHE_TTL_SECONDS, show_spinner="Loading published dataset...")
 def load_published_dataset(
     dataset_path_str: str,
-    expected_fingerprint: str | None,
+    expected_fingerprint: str,
     cache_key: str,
 ) -> pd.DataFrame:
     """Load the Parquet dataset and verify its SHA-256 fingerprint."""
@@ -102,7 +108,7 @@ def load_published_dataset(
         raise FileNotFoundError(f"Dataset file not found: {dataset_path}")
 
     actual_fingerprint = _sha256_file(dataset_path)
-    if expected_fingerprint and actual_fingerprint != expected_fingerprint:
+    if actual_fingerprint != expected_fingerprint:
         raise ValueError(
             "Dataset fingerprint mismatch between Parquet file and metadata.json "
             f"(expected {expected_fingerprint[:12]}..., got {actual_fingerprint[:12]}...)."
@@ -111,21 +117,23 @@ def load_published_dataset(
     return pd.read_parquet(dataset_path)
 
 
-def _render_sidebar_metadata(metadata: dict[str, Any]) -> None:
+def _render_sidebar_metadata(metadata: dict[str, Any], location: str) -> None:
     mode = metadata.get("mode")
-    if mode == "scheduled":
-        modes = {source.get("mode") for source in metadata.get("sources", {}).values()}
-        if "live" in modes:
-            mode = "live"
-        elif modes == {"frozen"}:
-            mode = "frozen"
-    label = {"frozen": "Frozen", "live": "Live"}.get(mode, "N/A")
+    label = {"frozen": "Frozen", "live": "Live", "scheduled": "Scheduled"}.get(
+        mode, "N/A"
+    )
+    origin = "Published" if location == "published" else "Local processed"
+    event = (
+        "Published"
+        if location == "published" and metadata.get("published_at")
+        else "Completed"
+    )
     published = pd.to_datetime(
         metadata.get("published_at") or metadata.get("finished_at"), errors="coerce"
     )
     date = published.strftime("%d %b %Y") if pd.notna(published) else "N/A"
     st.sidebar.container(border=True).markdown(
-        f"**Data mode:** {label}  \n**Published:** {date}"
+        f"**Dataset:** {origin}  \n**Data mode:** {label}  \n**{event}:** {date}"
     )
 
 
@@ -160,8 +168,19 @@ def main() -> None:
     )
 
     try:
-        dataset_path, metadata_path, _ = resolve_publication_paths()
+        dataset_path, metadata_path, location = resolve_publication_paths()
         metadata = _read_metadata(metadata_path)
+        if not metadata.get("run_id") or not metadata.get("dataset_fingerprint"):
+            raise ValueError("Missing dataset identity or fingerprint.")
+        if metadata.get("status") != "success":
+            raise ValueError("The pipeline did not validate this dataset.")
+        if location == "processed" and metadata_path.parent.name != metadata["run_id"]:
+            raise ValueError("Local metadata does not match the selected run.")
+        if (
+            location == "published"
+            and metadata.get("dataset_path", dataset_path.name) != dataset_path.name
+        ):
+            raise ValueError("Published metadata identifies a different dataset.")
     except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
         st.error(f"Could not locate a valid published dataset: {exc}")
         st.stop()
@@ -169,7 +188,7 @@ def main() -> None:
     expected_fingerprint = metadata.get("dataset_fingerprint")
     cache_key = (
         f"{metadata.get('run_id', '')}:{metadata.get('published_at', '')}:"
-        f"{expected_fingerprint or dataset_path.stat().st_mtime_ns}"
+        f"{expected_fingerprint}:{dataset_path.stat().st_mtime_ns}"
     )
 
     try:
@@ -178,6 +197,8 @@ def main() -> None:
             expected_fingerprint,
             cache_key,
         )
+        if len(df) != metadata.get("row_counts", {}).get("final", len(df)):
+            raise ValueError("Dataset row count differs from metadata.")
     except (FileNotFoundError, ValueError) as exc:
         st.error(f"Dataset validation failed: {exc}")
         st.stop()
@@ -189,14 +210,14 @@ def main() -> None:
     elif section == "Adjusted Rental Prices":
         render_rental_comparisons(df, cache_key)
     elif section == "Monitoring":
-        render_monitoring(metadata_path, metadata)
+        render_monitoring(metadata_path, metadata, published=location == "published")
     else:
         st.caption(
             "This snapshot covers part of Marseille’s rental market. Several advertisements "
             "may refer to the same dwelling."
         )
         render_market_overview(df)
-    _render_sidebar_metadata(metadata)
+    _render_sidebar_metadata(metadata, location)
 
 
 if __name__ == "__main__":

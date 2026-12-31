@@ -1,4 +1,4 @@
-"""Acquire three independent source frames and record their provenance."""
+"""Acquire all active source frames and record their provenance."""
 
 import csv
 import io
@@ -198,7 +198,7 @@ def _acquire_live(
 def ingest(
     mode: IngestionMode | None = None, *, settings: IngestionSettings | None = None
 ) -> IngestionResult:
-    """Acquire each source under the selected policy and publish a complete live batch."""
+    """Acquire all active sources and publish only complete batches."""
     started = datetime.now(UTC)
     run_id = uuid4().hex
     try:
@@ -213,7 +213,8 @@ def ingest(
         plan = (
             settings.scheduled if mode == "scheduled" else dict.fromkeys(SOURCES, mode)
         )
-        live = [source for source in SOURCES if plan[source] == "live"]
+        active = settings.active_sources(mode)
+        live = [source for source in active if plan[source] == "live"]
         unauthorized = [source for source in live if not settings.live_allowed[source]]
         if unauthorized:
             raise IngestionError(
@@ -223,7 +224,7 @@ def ingest(
         frames: dict[Source, pd.DataFrame] = {}
         metadata: dict[Source, SourceMetadata] = {}
         contents: dict[Source, bytes] = {}
-        for source in SOURCES:
+        for source in active:
             logger.info("Acquiring %s in %s mode", source, plan[source])
             if plan[source] == "live":
                 frames[source], metadata[source], contents[source] = _acquire_live(

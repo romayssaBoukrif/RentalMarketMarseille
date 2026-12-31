@@ -100,7 +100,9 @@ def report():
 @pytest.fixture
 def open_view(dashboard, listings, tmp_path):
     def start(report=None, **metadata):
-        app = dashboard(listings, row_counts={"raw": 6, "final": 5}, **metadata)
+        app = dashboard(
+            listings.iloc[:5], row_counts={"raw": 6, "final": 5}, **metadata
+        )
         if report is not None:
             (tmp_path / "published" / "monitoring.json").write_text(
                 json.dumps(report), encoding="utf-8"
@@ -144,18 +146,43 @@ def test_snapshot_and_drift_are_independent(open_view, report):
     )
     assert quality.Value.tolist() == ["6", "3", "5", "0.00%", "1.50%", "N/A"]
     assert quality.Threshold.tolist() == ["N/A", "2", "4", "25.00%", "5.00%", "N/A"]
-    assert drift["Score"].tolist() == ["0.17", "N/A", "N/A", "0.0"]
-    assert drift["Status"].tolist() == [
+    assert drift["Score"].dropna().tolist() == [0.17, 0.0]
+    assert drift["Status"].str[0].tolist() == [
         "Warning",
         "Skipped frozen",
         "Insufficient history",
         "OK",
     ]
-    assert drift["Reference n"].tolist() == ["42", "0", "0", "42"]
+    assert drift["Reference ads"].tolist() == ["42", "0", "0", "42"]
+    assert drift["Current ads"].tolist() == ["35"] * 4
+    assert drift.iloc[1]["Reference date"] == "Unknown (historical snapshot)"
+    assert drift.iloc[1]["Current date"] == "Unknown (historical snapshot)"
+    assert drift.iloc[0]["Reference date"] == "2026-11-30"
     assert drift.iloc[0]["Current date"] == "2026-12-03"
     assert "Drift warnings" in app.warning[0].value
     app.sidebar.button(key="nav_Market Overview").click().run()
     assert not app.exception and len(app.metric) == 5
+
+
+def test_drift_presentation(open_view, report):
+    results = report["drift"]["results"]
+    results[0].update(column="price_total_eur", drift_score=0.170056)
+    results[2]["column"] = "price_per_m2"
+    results[3]["column"] = "other"
+    app = open_view(report, mode="frozen", reference_mode="live")
+    assert any(
+        "Reference mode: Live · Current mode: Frozen" in c.value for c in app.caption
+    )
+    table = app.dataframe[-1]
+    assert table.value["Variable"].tolist() == [
+        "Total rent (€)",
+        "Surface (m²)",
+        "Rent per m² (€)",
+        "other",
+    ]
+    assert table.value["Score"].iloc[0] == 0.170056
+    assert table.value["Threshold"].iloc[0] == "0.1"
+    assert json.loads(table.proto.columns)["Score"]["type_config"]["format"] == "%.4f"
 
 
 @pytest.mark.parametrize(
@@ -218,10 +245,35 @@ def test_processed_report_is_local_to_run(open_view, report, tmp_path):
         pointer[key] = target.relative_to(processed).as_posix()
     (processed / "current.json").write_text(json.dumps(pointer), encoding="utf-8")
     app.run()
+    assert "Published" in app.sidebar.markdown[0].value
     assert app.metric[1].value == "OK"
     (published / "metadata.json").unlink()
     app.run()
+    assert "Local processed" in app.sidebar.markdown[0].value
     assert "No monitoring report" in app.warning[0].value
     (run / "monitoring.json").write_text(json.dumps(report), encoding="utf-8")
     app.run()
     assert not app.exception and app.metric[1].value == "OK"
+
+
+def test_scheduled_exclusion(open_view, report):
+    app = open_view(
+        report,
+        excluded_sources=["pap"],
+        sources={
+            "bienici": {"mode": "live", "row_count": 3},
+            "paruvendu": {"mode": "live", "row_count": 2},
+        },
+    )
+    pap = app.dataframe[0].value.set_index("Source").loc["PAP"]
+    assert pap["Mode"] == pap["Freshness"] == "Excluded"
+    assert pap["Ads"] == pap["Age (days)"] == "N/A"
+    assert pap["Acquired"] == "N/A"
+    assert "Scheduled" in app.sidebar.markdown[0].value
+
+
+def test_report_for_different_parquet_is_not_displayed(open_view, report):
+    report["dataset_fingerprint"] = "0" * 64
+    app = open_view(report)
+    assert "fingerprint" in app.warning[0].value
+    assert len(app.dataframe) == 1

@@ -154,3 +154,21 @@ def test_run_monitoring_checks_overall_status() -> None:
     assert len(report.blocking_failures) == 0
     assert len(report.warnings) == 1
     assert report.to_dict()["warning_count"] == 1
+
+
+def test_scheduled_exclusions_preserve_active_checks():
+    metadata = _base_metadata(mode="scheduled", excluded_sources=["pap"])
+    del metadata["sources"]["pap"]
+    report = run_monitoring_checks(
+        metadata, settings=_settings(), now=datetime(2026, 12, 26, tzinfo=UTC)
+    )
+    assert {c.source for c in report.checks if c.source} == {"bienici", "paruvendu"}
+    assert report.status == "ok"
+    del metadata["sources"]["bienici"]
+    report = run_monitoring_checks(
+        metadata, settings=_settings(), now=datetime(2026, 12, 26, tzinfo=UTC)
+    )
+    assert report.status == "failure"
+    assert {c.source for c in report.blocking_failures} == {"bienici"}
+    metadata["mode"] = "frozen"
+    assert any(c.source == "pap" for c in check_completeness(metadata, _settings()))

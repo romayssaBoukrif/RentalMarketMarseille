@@ -190,9 +190,9 @@ def correct_pap_charges(
 
 
 def integrate_sources(
-    bienici_df: pd.DataFrame,
-    pap_df: pd.DataFrame,
-    paruvendu_df: pd.DataFrame,
+    bienici_df: pd.DataFrame | None,
+    pap_df: pd.DataFrame | None,
+    paruvendu_df: pd.DataFrame | None,
     settings: IntegrationSettings,
 ) -> pd.DataFrame:
 
@@ -203,6 +203,8 @@ def integrate_sources(
         (bienici_df, pap_df, paruvendu_df),
         strict=True,
     ):
+        if table is None:
+            continue
         standardized = standardize_columns(
             table,
             site,

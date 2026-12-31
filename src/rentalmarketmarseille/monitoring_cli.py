@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from io import BytesIO
 from pathlib import Path
 
 import pandas as pd
@@ -12,11 +13,19 @@ import pandas as pd
 from .config import DEFAULT_CONFIG_PATH
 from .drift import DriftSettings, load_drift_config, run_drift_analysis
 from .monitoring import run_monitoring_checks
+from .publication import REPORT_JSON
+from .snapshots import fingerprint
 
 DATASET = "marseille_analysis_ready.parquet"
 METADATA = "metadata.json"
-REPORT_JSON = "monitoring.json"
 REPORT_HTML = "monitoring.html"
+
+
+def _verified_frame(path: Path, metadata: dict) -> pd.DataFrame:
+    content = path.read_bytes()
+    if metadata.get("dataset_fingerprint") != fingerprint(content):
+        raise ValueError("Monitoring artifact fingerprint mismatch")
+    return pd.read_parquet(BytesIO(content), engine="pyarrow")
 
 
 def run_cli(
@@ -33,7 +42,7 @@ def run_cli(
     """
     output_dir.mkdir(parents=True, exist_ok=True)
     metadata = json.loads((artifact_dir / METADATA).read_text(encoding="utf-8"))
-    current_df = pd.read_parquet(artifact_dir / DATASET, engine="pyarrow")
+    current_df = _verified_frame(artifact_dir / DATASET, metadata)
 
     reference_df: pd.DataFrame | None = None
     reference_metadata: dict | None = None
@@ -41,8 +50,15 @@ def run_cli(
         ref_data = reference_dir / DATASET
         ref_meta = reference_dir / METADATA
         if ref_data.is_file() and ref_meta.is_file():
-            reference_df = pd.read_parquet(ref_data, engine="pyarrow")
             reference_metadata = json.loads(ref_meta.read_text(encoding="utf-8"))
+            try:
+                reference_df = _verified_frame(ref_data, reference_metadata)
+            except ValueError:
+                print(
+                    "Reference dataset could not be verified. History unavailable.",
+                    file=sys.stderr,
+                )
+                reference_metadata = None
 
     monitoring_report = run_monitoring_checks(
         metadata,
@@ -72,6 +88,7 @@ def run_cli(
 
     combined = {
         "run_id": monitoring_report.run_id,
+        "dataset_fingerprint": metadata.get("dataset_fingerprint"),
         "status": monitoring_report.status,
         "blocking": len(monitoring_report.blocking_failures) > 0,
         "monitoring": monitoring_report.to_dict(),

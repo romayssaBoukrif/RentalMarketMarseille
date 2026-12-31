@@ -133,6 +133,7 @@ def dashboard(tmp_path, monkeypatch):
         frame.to_parquet(parquet, index=False)
         metadata = {
             "run_id": "test-run",
+            "status": "success",
             "mode": "scheduled",
             "published_at": "2026-12-05T05:17:00+00:00",
             "dataset_fingerprint": hashlib.sha256(parquet.read_bytes()).hexdigest(),
@@ -186,7 +187,7 @@ def test_overview_updates_and_resets_without_reloading(
         for caption in app.caption
     )
     assert [item.value for item in app.sidebar.markdown] == [
-        "**Data mode:** Live  \n**Published:** 05 Dec 2026"
+        "**Dataset:** Published  \n**Data mode:** Scheduled  \n**Published:** 05 Dec 2026"
     ]
     assert [item.value for item in app.sidebar.caption] == ["Location", "Property"]
     monkeypatch.setattr(
@@ -317,8 +318,8 @@ def test_minimum_sample_and_single_surface(dashboard, listings):
     [
         ("frozen", {}, "Frozen"),
         ("live", {}, "Live"),
-        ("scheduled", {"pap": {"mode": "frozen"}}, "Frozen"),
-        ("scheduled", {}, "N/A"),
+        ("scheduled", {"pap": {"mode": "frozen"}}, "Scheduled"),
+        ("scheduled", {}, "Scheduled"),
     ],
 )
 def test_sidebar_publication_summary(dashboard, listings, mode, sources, expected):
@@ -330,7 +331,7 @@ def test_sidebar_publication_summary(dashboard, listings, mode, sources, expecte
         finished_at="2026-06-15T12:30:00Z",
     )
     assert app.sidebar.markdown[0].value == (
-        f"**Data mode:** {expected}  \n**Published:** 15 Jun 2026"
+        f"**Dataset:** Published  \n**Data mode:** {expected}  \n**Completed:** 15 Jun 2026"
     )
 
 

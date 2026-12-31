@@ -122,3 +122,38 @@ def test_drift_shifted_distribution_warns_non_blocking(tmp_path: Path) -> None:
     assert rent_check.drift_detected is True
     assert rent_check.status == "warning"
     assert (rent_check.drift_score or 0.0) > 0.1
+
+
+def test_scheduled_drift_compares_only_common_portals(tmp_path):
+    reference = _make_df(60)
+    current = reference[reference.source_site != "pap"]
+    metadata = {
+        "mode": "scheduled",
+        "excluded_sources": ["pap"],
+        "sources": {"bienici": {"mode": "live"}},
+    }
+    report = run_drift_analysis(
+        current,
+        reference,
+        current_metadata=metadata,
+        reference_metadata=_meta(),
+        settings=_settings(tmp_path),
+        write_reports=False,
+    )
+    assert report.status == "ok"
+    assert {r.source for r in report.results} == {"bienici"}
+    assert all(
+        r.reference_size == r.current_size == 60 and r.drift_score == 0
+        for r in report.results
+    )
+    only_pap = reference[reference.source_site == "pap"]
+    report = run_drift_analysis(
+        current,
+        only_pap,
+        current_metadata=metadata,
+        reference_metadata=_meta(),
+        settings=_settings(tmp_path),
+        write_reports=False,
+    )
+    assert report.status == "insufficient_history"
+    assert all(r.drift_score is None and r.reference_size == 0 for r in report.results)

@@ -1,5 +1,6 @@
 import importlib
 import json
+from datetime import UTC, datetime
 from itertools import pairwise
 from pathlib import Path
 from unittest.mock import Mock
@@ -44,6 +45,7 @@ def frozen(tmp_path, monkeypatch):
     for source in ("bienici", "paruvendu"):
         text = text.replace(f'{source} = "live"', f'{source} = "frozen"')
         text = text.replace(f"{source} = true", f"{source} = false")
+    text = text.replace('pap = "excluded"', 'pap = "frozen"')
     text = text.replace("min_train_rows = 10", "min_train_rows = 2")
     text = text.replace("cv_splits = 5", "cv_splits = 2")
     text = text.replace("marseille_analysis_ready.parquet", "résultat test.parquet")
@@ -132,12 +134,110 @@ def test_real_frozen_round_trip_and_idempotence(frozen):
         assert file.read_bytes() == before[source]
 
 
+def test_scheduled_two_source_pipeline_and_failed_refresh(
+    frozen, monkeypatch, tmp_path
+):
+    path, settings = frozen
+    before = pipeline.run_pipeline("frozen", config_path=path)
+    assert set(before.source_metadata) == set(settings.frozen_paths)
+    text = path.read_text(encoding="utf-8").replace(
+        'pap = "frozen"', 'pap = "excluded"'
+    )
+    for site in ("bienici", "paruvendu"):
+        text = text.replace(f'{site} = "frozen"', f'{site} = "live"')
+        text = text.replace(f"{site} = false", f"{site} = true")
+        monkeypatch.setattr(f"rentalmarketmarseille.ingest.load_{site}_config", Mock())
+        frame, _ = load_frozen(site, settings.frozen_paths[site])
+        monkeypatch.setattr(
+            f"rentalmarketmarseille.ingest.fetch_{site}", Mock(return_value=frame)
+        )
+    path.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(
+        "rentalmarketmarseille.ingest.load_frozen", Mock(side_effect=AssertionError)
+    )
+    monkeypatch.setattr(
+        "rentalmarketmarseille.ingest.fetch_pap", Mock(side_effect=AssertionError)
+    )
+    result = pipeline.run_pipeline("scheduled", config_path=path)
+    assert set(result.frame["source_site"]) == {"bienici", "paruvendu"}
+    assert result.row_counts["raw_validated"] == result.row_counts["final"] == 2
+    artifact = tmp_path / "verified"
+    refresh.export_current(path, result.run_id, artifact)
+    metadata = json.loads((artifact / refresh.METADATA).read_bytes())
+    assert metadata["excluded_sources"] == ["pap"]
+    assert set(metadata["sources"]) == {"bienici", "paruvendu"}
+    _write_report(artifact)
+    assert refresh.publish_artifact(artifact, tmp_path / "published", path)
+    pointer = result.current_path.read_bytes()
+    for site in ("bienici", "paruvendu"):
+        monkeypatch.setattr(
+            f"rentalmarketmarseille.ingest.fetch_{site}",
+            Mock(side_effect=RuntimeError("unavailable")),
+        )
+        with pytest.raises(pipeline.PipelineError, match=site):
+            pipeline.run_pipeline("scheduled", config_path=path)
+        assert result.current_path.read_bytes() == pointer
+        monkeypatch.setattr(
+            f"rentalmarketmarseille.ingest.fetch_{site}",
+            Mock(return_value=load_frozen(site, settings.frozen_paths[site])[0]),
+        )
+
+
+def test_cli_binds_report_to_verified_dataset(frozen, tmp_path):
+    from rentalmarketmarseille.monitoring_cli import run_cli
+
+    config_path, _ = frozen
+    result = pipeline.run_pipeline(config_path=config_path)
+    artifact = tmp_path / "artifact"
+    refresh.export_current(config_path, result.run_id, artifact)
+    # This three-row fixture is below the configured publication thresholds.
+    assert run_cli(artifact, artifact, config_path=config_path) == 1
+    report = json.loads((artifact / refresh.REPORT_JSON).read_bytes())
+    assert report["dataset_fingerprint"] == fingerprint(
+        (artifact / refresh.DATASET).read_bytes()
+    )
+    assert report["run_id"] == result.run_id
+    with pytest.raises(ValueError, match="authorize"):
+        refresh.publish_artifact(artifact, tmp_path / "published", config_path)
+    assert not (tmp_path / "published").exists()
+    (artifact / refresh.DATASET).write_bytes(b"changed")
+    with pytest.raises(ValueError, match="fingerprint"):
+        run_cli(artifact, artifact, config_path=config_path)
+
+
+def _write_report(artifact):
+    metadata = json.loads((artifact / refresh.METADATA).read_bytes())
+    stamp = datetime.now(UTC).isoformat()
+    report = {
+        "run_id": metadata["run_id"],
+        "dataset_fingerprint": metadata["dataset_fingerprint"],
+        "status": "ok",
+        "blocking": False,
+        "monitoring": {
+            "run_id": metadata["run_id"],
+            "checked_at": stamp,
+            "status": "ok",
+            "checks": [{"name": "completeness:final_rows", "severity": "ok"}],
+            "blocking_count": 0,
+            "warning_count": 0,
+        },
+        "drift": {
+            "generated_at": stamp,
+            "status": "insufficient_history",
+            "results": [],
+        },
+    }
+    (artifact / refresh.REPORT_JSON).write_text(json.dumps(report), encoding="utf-8")
+    return report
+
+
 def test_refresh_exports_current_run_and_skips_equivalent_publication(frozen, tmp_path):
     config_path, _ = frozen
     artifact = tmp_path / "Refresh artifact"
     published = tmp_path / "data" / "published"
     first = pipeline.run_pipeline(config_path=config_path)
     refresh.export_current(config_path, first.run_id, artifact)
+    _write_report(artifact)
     assert refresh.publish_artifact(artifact, published, config_path)
     dataset, metadata = published / refresh.DATASET, published / refresh.METADATA
     before = dataset.read_bytes(), metadata.read_bytes()
@@ -154,6 +254,7 @@ def test_refresh_exports_current_run_and_skips_equivalent_publication(frozen, tm
     assert public["sources"]["bienici"]["acquired_on"] == "2025-05-01"
 
     second = pipeline.run_pipeline(config_path=config_path)
+    artifact = tmp_path / "Second refresh artifact"
     refresh.export_current(config_path, second.run_id, artifact)
     artifact_dataset = artifact / refresh.DATASET
     artifact_metadata = artifact / refresh.METADATA
@@ -163,11 +264,17 @@ def test_refresh_exports_current_run_and_skips_equivalent_publication(frozen, tm
     updated["dataset_fingerprint"] = fingerprint(artifact_dataset.read_bytes())
     artifact_metadata.write_text(json.dumps(updated), encoding="utf-8")
     assert updated["dataset_fingerprint"] != public["dataset_fingerprint"]
+    _write_report(artifact)
     assert not refresh.publish_artifact(artifact, published, config_path)
+    assert (
+        json.loads((published / refresh.REPORT_JSON).read_bytes())["run_id"]
+        == first.run_id
+    )
     assert (dataset.read_bytes(), metadata.read_bytes()) == before
 
     updated["sources"]["pap"]["acquired_on"] = "2025-06-01"
     artifact_metadata.write_text(json.dumps(updated), encoding="utf-8")
+    _write_report(artifact)
     assert refresh.publish_artifact(artifact, published, config_path)
     assert json.loads(metadata.read_bytes())["run_id"] == second.run_id
 
@@ -201,6 +308,32 @@ def test_refresh_rejects_invalid_current_output(frozen, tmp_path, failure):
     assert output.read_bytes() == before
 
 
+@pytest.mark.parametrize("problem", ["missing", "mismatch", "blocking", "fingerprint"])
+def test_invalid_report_preserves_last_publication(frozen, tmp_path, problem):
+    config_path, _ = frozen
+    result = pipeline.run_pipeline(config_path=config_path)
+    artifact, published = tmp_path / "artifact", tmp_path / "published"
+    refresh.export_current(config_path, result.run_id, artifact)
+    report = _write_report(artifact)
+    refresh.publish_artifact(artifact, published, config_path)
+    before = {path.name: path.read_bytes() for path in published.iterdir()}
+    assert set(before) == {refresh.DATASET, refresh.METADATA, refresh.REPORT_JSON}
+    path = artifact / refresh.REPORT_JSON
+    if problem == "missing":
+        path.unlink()
+    else:
+        if problem == "mismatch":
+            report["run_id"] = "other"
+        elif problem == "blocking":
+            report["blocking"] = True
+        else:
+            report["dataset_fingerprint"] = "0" * 64
+        path.write_text(json.dumps(report), encoding="utf-8")
+    with pytest.raises(ValueError):
+        refresh.publish_artifact(artifact, published, config_path)
+    assert {path.name: path.read_bytes() for path in published.iterdir()} == before
+
+
 def test_refresh_preserves_previous_pair_when_install_fails(
     frozen, tmp_path, monkeypatch
 ):
@@ -208,6 +341,7 @@ def test_refresh_preserves_previous_pair_when_install_fails(
     result = pipeline.run_pipeline(config_path=config_path)
     artifact, published = tmp_path / "artifact", tmp_path / "published"
     refresh.export_current(config_path, result.run_id, artifact)
+    _write_report(artifact)
     refresh.publish_artifact(artifact, published, config_path)
     before = {path.name: path.read_bytes() for path in published.iterdir()}
 

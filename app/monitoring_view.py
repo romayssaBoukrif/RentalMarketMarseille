@@ -10,6 +10,19 @@ from rentalmarketmarseille.publication import load_report, utc_timestamp
 
 WORKFLOW = "https://github.com/romayssaBoukrif/RentalMarketMarseille/actions/workflows/refresh.yml"
 NA = "N/A"
+DRIFT_LABELS = {
+    "price_total_eur": "Total rent (€)",
+    "surface_m2": "Surface (m²)",
+    "price_per_m2": "Rent per m² (€)",
+}
+HISTORICAL_DATE = "Unknown (historical snapshot)"
+STATUS_COLORS = {
+    "ok": "green",
+    "warning": "orange",
+    "failure": "red",
+    "insufficient_history": "blue",
+    "skipped_frozen": "gray",
+}
 RATE_LABELS = {
     "drop_rate": "Drop rate",
     "duplicate_candidates": "Cross-source duplicate candidates",
@@ -25,7 +38,7 @@ def _status(value):
 
 
 def _status_card(label, status):
-    color = {"ok": "green", "warning": "orange", "failure": "red"}.get(status, "gray")
+    color = STATUS_COLORS.get(status, "gray")
     st.metric(f":{color}-badge[{label}]", _status(status), border=True)
 
 
@@ -41,7 +54,9 @@ def _excluded(info):
 
 def _sources(metadata, checks):
     freshness = {c.get("source"): c for c in checks if c.get("category") == "freshness"}
-    sources = metadata.get("sources", {})
+    sources = dict(metadata.get("sources", {}))
+    for name in metadata.get("excluded_sources", []):
+        sources[name] = {"mode": "excluded"}
     rows = []
     for name in dict.fromkeys([*sources, *freshness]):
         info = sources.get(name, {})
@@ -90,7 +105,9 @@ def _quality(metadata, checks):
             continue
         _, _, suffix = check["name"].partition(":")
         kind, _, detail = suffix.partition(":")
-        if _excluded(metadata.get("sources", {}).get(detail, {})):
+        if detail in metadata.get("excluded_sources", ()) or _excluded(
+            metadata.get("sources", {}).get(detail, {})
+        ):
             continue
         label = labels.get(kind, _status(kind))
         if detail:
@@ -106,28 +123,37 @@ def _quality(metadata, checks):
     return rows
 
 
-def _drift(results):
+def _drift(results, metadata):
+    sources = metadata.get("sources", {})
     return [
         {
             "Source": PORTAL_LABELS.get(r.get("source"), r.get("source") or NA),
-            "Variable": r["column"],
-            "Status": _status(r.get("status")),
+            "Variable": DRIFT_LABELS.get(r["column"], r["column"]),
+            "Status": [_status(r.get("status"))],
             "Method": r.get("method") or NA,
-            "Score": _number(r.get("drift_score")),
+            "Score": r.get("drift_score"),
             "Threshold": _number(r.get("threshold")),
-            "Reference date": r.get("reference_date") or "Unknown",
-            "Current date": r.get("current_date") or "Unknown",
-            "Reference n": _number(r.get("reference_size")),
-            "Current n": _number(r.get("current_size")),
+            "Reference date": r.get("reference_date") or HISTORICAL_DATE,
+            "Current date": r.get("current_date")
+            or (
+                HISTORICAL_DATE
+                if sources.get(r.get("source"), {}).get("mode", metadata.get("mode"))
+                == "frozen"
+                else "Unknown"
+            ),
+            "Reference ads": _number(r.get("reference_size")),
+            "Current ads": _number(r.get("current_size")),
         }
         for r in results
     ]
 
 
-def render_monitoring(metadata_path: Path, metadata: dict) -> None:
+def render_monitoring(metadata_path: Path, metadata: dict, *, published: bool) -> None:
     st.caption(f"Latest refresh attempt unavailable · [View refresh runs]({WORKFLOW})")
-    event = "Last successful publication"
-    stamp = utc_timestamp(metadata.get("published_at"))
+    event = "Last successful publication" if published else "Local run completed"
+    stamp = utc_timestamp(
+        metadata.get("published_at") if published else metadata.get("finished_at")
+    )
     try:
         report = load_report(metadata_path, metadata)
     except (ValueError, TypeError) as exc:
@@ -186,8 +212,24 @@ def render_monitoring(metadata_path: Path, metadata: dict) -> None:
     if drift.get("warning_count"):
         st.warning(f"Drift warnings: {drift['warning_count']}")
     if drift["results"]:
+        reference = drift.get("reference_mode") or metadata.get("reference_mode")
+        current = metadata.get("mode")
+        if reference or current:
+            st.caption(
+                f"Reference mode: {_status(reference)} · Current mode: {_status(current)}"
+            )
         st.dataframe(
-            pd.DataFrame(_drift(drift["results"])), hide_index=True, width="stretch"
+            pd.DataFrame(_drift(drift["results"], metadata)),
+            column_config={
+                "Status": st.column_config.MultiselectColumn(
+                    options=[_status(status) for status in STATUS_COLORS],
+                    color=list(STATUS_COLORS.values()),
+                ),
+                "Score": st.column_config.NumberColumn(format="%.4f"),
+            },
+            placeholder=NA,
+            hide_index=True,
+            width="stretch",
         )
     else:
         st.caption("No drift results available.")

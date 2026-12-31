@@ -126,6 +126,10 @@ def run_drift_analysis(
     all_ref_frames: list[pd.DataFrame] = []
     all_cur_frames: list[pd.DataFrame] = []
 
+    # Compare each portal against its own history, including in the HTML report.
+    excluded = set((current_metadata or {}).get("excluded_sources", ()))
+    if excluded:
+        current_df = current_df[~current_df[cfg.source_column].isin(excluded)]
     if reference_df is None or len(reference_df) == 0:
         for col in cfg.columns:
             results.append(
@@ -145,6 +149,7 @@ def run_drift_analysis(
                 )
             )
     else:
+        reference_excluded = set((reference_metadata or {}).get("excluded_sources", ()))
         sources = sorted(set(current_df[cfg.source_column].dropna().astype(str)))
         for source in sources:
             cur_meta = cur_sources_meta.get(source) or {}
@@ -155,6 +160,9 @@ def run_drift_analysis(
 
             cur_sub = current_df[current_df[cfg.source_column] == source]
             ref_sub = reference_df[reference_df[cfg.source_column] == source]
+            if source in reference_excluded:
+                ref_sub = ref_sub.iloc[:0]
+                ref_date = None
 
             if cur_mode == "frozen" and source in authorized_frozen_sources:
                 for col in cfg.columns:
