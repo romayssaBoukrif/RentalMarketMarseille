@@ -1,13 +1,13 @@
 {
   "version": 1,
-  "run_id": "713ccfb159e641c5a9fafb2835653014",
+  "run_id": "922bcce69ccc4f9d9af0455d47614837",
   "mode": "scheduled",
-  "started_at": "2026-12-31T19:14:27.085371+00:00",
+  "started_at": "2026-12-31T20:18:40.605912+00:00",
   "ingestion": {
-    "run_id": "e1f902e1c5a34ec0a8823068d25cbc4b",
+    "run_id": "7743b4e6712a4c798393dfc605525a02",
     "mode": "scheduled",
-    "started_at": "2026-12-31T19:14:27.089517+00:00",
-    "finished_at": "2026-12-31T19:23:14.014552+00:00"
+    "started_at": "2026-12-31T20:18:40.612363+00:00",
+    "finished_at": "2026-12-31T20:28:27.814739+00:00"
   },
   "excluded_sources": [
     "pap"
@@ -19,11 +19,11 @@
       "status": "success",
       "row_count": 751,
       "acquired_on": "2026-12-31",
-      "acquisition_started_at": "2026-12-31T19:14:27.089578+00:00",
-      "acquisition_finished_at": "2026-12-31T19:15:06.258357+00:00",
-      "fingerprint": "58ee41dc4fbf97c2164d2349b7dcdae00d4ddd03eab5fb640243fd18116572a3",
-      "snapshot_id": "e1f902e1c5a34ec0a8823068d25cbc4b:bienici",
-      "run_id": "e1f902e1c5a34ec0a8823068d25cbc4b",
+      "acquisition_started_at": "2026-12-31T20:18:40.612451+00:00",
+      "acquisition_finished_at": "2026-12-31T20:19:20.738656+00:00",
+      "fingerprint": "11c15b8fdd1e05b59668864a3bbcced374f19917bf60ed1181e2e519725b245d",
+      "snapshot_id": "7743b4e6712a4c798393dfc605525a02:bienici",
+      "run_id": "7743b4e6712a4c798393dfc605525a02",
       "original_run_id": null,
       "csv_null": "__RENTALMARKET_NULL__"
     },
@@ -33,11 +33,11 @@
       "status": "success",
       "row_count": 320,
       "acquired_on": "2026-12-31",
-      "acquisition_started_at": "2026-12-31T19:15:06.275877+00:00",
-      "acquisition_finished_at": "2026-12-31T19:23:14.006585+00:00",
+      "acquisition_started_at": "2026-12-31T20:19:20.767388+00:00",
+      "acquisition_finished_at": "2026-12-31T20:28:27.801282+00:00",
       "fingerprint": "1955db887c1e2ea31302e4f758cf82c363bc12565b0fd3fb8f9bc7bf717ec405",
-      "snapshot_id": "e1f902e1c5a34ec0a8823068d25cbc4b:paruvendu",
-      "run_id": "e1f902e1c5a34ec0a8823068d25cbc4b",
+      "snapshot_id": "7743b4e6712a4c798393dfc605525a02:paruvendu",
+      "run_id": "7743b4e6712a4c798393dfc605525a02",
       "original_run_id": null,
       "csv_null": "__RENTALMARKET_NULL__"
     }
@@ -51,12 +51,12 @@
     "enriched": 1000,
     "final": 1000
   },
-  "cross_source_duplicate_candidates": 144,
+  "cross_source_duplicate_candidates": 142,
   "estimated_charges": 288,
   "missing_charges": 0,
   "status": "success",
-  "finished_at": "2026-12-31T19:23:14.523524+00:00",
-  "published_at": "2026-12-31T19:23:38.816582+00:00",
+  "finished_at": "2026-12-31T20:28:28.653757+00:00",
+  "published_at": "2026-12-31T20:28:59.356120+00:00",
   "dataset_path": "marseille_analysis_ready.parquet",
-  "dataset_fingerprint": "09374559c34d3965d46323f54968585e50c3622dd2fa321438186e1db5413781"
+  "dataset_fingerprint": "6094d8b2b1ad2ee35a3bcb35630e3df710cf1d9847492c786ee4ae3307bd469d"
 }
