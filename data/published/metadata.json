@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "run_id": "713ccfb159e641c5a9fafb2835653014",
+  "mode": "scheduled",
+  "started_at": "2026-12-31T19:14:27.085371+00:00",
+  "ingestion": {
+    "run_id": "e1f902e1c5a34ec0a8823068d25cbc4b",
+    "mode": "scheduled",
+    "started_at": "2026-12-31T19:14:27.089517+00:00",
+    "finished_at": "2026-12-31T19:23:14.014552+00:00"
+  },
+  "excluded_sources": [
+    "pap"
+  ],
+  "sources": {
+    "bienici": {
+      "source": "bienici",
+      "mode": "live",
+      "status": "success",
+      "row_count": 751,
+      "acquired_on": "2026-12-31",
+      "acquisition_started_at": "2026-12-31T19:14:27.089578+00:00",
+      "acquisition_finished_at": "2026-12-31T19:15:06.258357+00:00",
+      "fingerprint": "58ee41dc4fbf97c2164d2349b7dcdae00d4ddd03eab5fb640243fd18116572a3",
+      "snapshot_id": "e1f902e1c5a34ec0a8823068d25cbc4b:bienici",
+      "run_id": "e1f902e1c5a34ec0a8823068d25cbc4b",
+      "original_run_id": null,
+      "csv_null": "__RENTALMARKET_NULL__"
+    },
+    "paruvendu": {
+      "source": "paruvendu",
+      "mode": "live",
+      "status": "success",
+      "row_count": 320,
+      "acquired_on": "2026-12-31",
+      "acquisition_started_at": "2026-12-31T19:15:06.275877+00:00",
+      "acquisition_finished_at": "2026-12-31T19:23:14.006585+00:00",
+      "fingerprint": "1955db887c1e2ea31302e4f758cf82c363bc12565b0fd3fb8f9bc7bf717ec405",
+      "snapshot_id": "e1f902e1c5a34ec0a8823068d25cbc4b:paruvendu",
+      "run_id": "e1f902e1c5a34ec0a8823068d25cbc4b",
+      "original_run_id": null,
+      "csv_null": "__RENTALMARKET_NULL__"
+    }
+  },
+  "row_counts": {
+    "raw": 1071,
+    "raw_validated": 1071,
+    "integrated": 1070,
+    "cleaned": 1000,
+    "imputed": 1000,
+    "enriched": 1000,
+    "final": 1000
+  },
+  "cross_source_duplicate_candidates": 144,
+  "estimated_charges": 288,
+  "missing_charges": 0,
+  "status": "success",
+  "finished_at": "2026-12-31T19:23:14.523524+00:00",
+  "published_at": "2026-12-31T19:23:38.816582+00:00",
+  "dataset_path": "marseille_analysis_ready.parquet",
+  "dataset_fingerprint": "09374559c34d3965d46323f54968585e50c3622dd2fa321438186e1db5413781"
+}

@@ -1,0 +1,177 @@
+{
+  "run_id": "713ccfb159e641c5a9fafb2835653014",
+  "dataset_fingerprint": "09374559c34d3965d46323f54968585e50c3622dd2fa321438186e1db5413781",
+  "status": "ok",
+  "blocking": false,
+  "monitoring": {
+    "checked_at": "2026-12-31T19:23:17.147181+00:00",
+    "run_id": "713ccfb159e641c5a9fafb2835653014",
+    "status": "ok",
+    "blocking_count": 0,
+    "warning_count": 0,
+    "checks": [
+      {
+        "name": "freshness:bienici",
+        "category": "freshness",
+        "severity": "ok",
+        "message": "Source 'bienici' (live) is fresh (0d old).",
+        "source": "bienici",
+        "value": 0,
+        "threshold": 7
+      },
+      {
+        "name": "freshness:paruvendu",
+        "category": "freshness",
+        "severity": "ok",
+        "message": "Source 'paruvendu' (live) is fresh (0d old).",
+        "source": "paruvendu",
+        "value": 0,
+        "threshold": 7
+      },
+      {
+        "name": "completeness:source_rows:bienici",
+        "category": "completeness",
+        "severity": "ok",
+        "message": "Source 'bienici' has 751 rows (min 200).",
+        "source": "bienici",
+        "value": 751,
+        "threshold": 200
+      },
+      {
+        "name": "completeness:source_rows:paruvendu",
+        "category": "completeness",
+        "severity": "ok",
+        "message": "Source 'paruvendu' has 320 rows (min 100).",
+        "source": "paruvendu",
+        "value": 320,
+        "threshold": 100
+      },
+      {
+        "name": "completeness:final_rows",
+        "category": "completeness",
+        "severity": "ok",
+        "message": "Final row count is 1000 (min 500).",
+        "source": null,
+        "value": 1000,
+        "threshold": 500
+      },
+      {
+        "name": "completeness:drop_rate",
+        "category": "completeness",
+        "severity": "ok",
+        "message": "Pipeline drop rate is 6.6% (1071 -> 1000).",
+        "source": null,
+        "value": 0.0663,
+        "threshold": 0.25
+      },
+      {
+        "name": "completeness:duplicate_candidates",
+        "category": "completeness",
+        "severity": "ok",
+        "message": "Cross-source duplicate candidates: 144 (13.4% of raw).",
+        "source": null,
+        "value": 0.1345,
+        "threshold": 0.3
+      },
+      {
+        "name": "completeness:estimated_charges",
+        "category": "completeness",
+        "severity": "ok",
+        "message": "Estimated charges: 288/1000 (28.8%).",
+        "source": null,
+        "value": 0.288,
+        "threshold": 0.6
+      },
+      {
+        "name": "completeness:missingness:price_total_eur",
+        "category": "completeness",
+        "severity": "ok",
+        "message": "Column 'price_total_eur' missing rate is 0.0%.",
+        "source": null,
+        "value": 0.0,
+        "threshold": 0.05
+      },
+      {
+        "name": "completeness:missingness:surface_m2",
+        "category": "completeness",
+        "severity": "ok",
+        "message": "Column 'surface_m2' missing rate is 0.0%.",
+        "source": null,
+        "value": 0.0,
+        "threshold": 0.05
+      },
+      {
+        "name": "completeness:missingness:price_per_m2",
+        "category": "completeness",
+        "severity": "ok",
+        "message": "Column 'price_per_m2' missing rate is 0.0%.",
+        "source": null,
+        "value": 0.0,
+        "threshold": 0.05
+      },
+      {
+        "name": "completeness:missingness:arrondissement",
+        "category": "completeness",
+        "severity": "ok",
+        "message": "Column 'arrondissement' missing rate is 0.0%.",
+        "source": null,
+        "value": 0.0,
+        "threshold": 0.05
+      }
+    ]
+  },
+  "drift": {
+    "generated_at": "2026-12-31T19:23:17.148208+00:00",
+    "method": "wasserstein",
+    "threshold": 0.1,
+    "blocking": false,
+    "status": "insufficient_history",
+    "warning_count": 0,
+    "results": [
+      {
+        "source": "all",
+        "column": "price_total_eur",
+        "method": "wasserstein",
+        "threshold": 0.1,
+        "status": "insufficient_history",
+        "drift_score": null,
+        "drift_detected": false,
+        "reference_size": 0,
+        "current_size": 1000,
+        "reference_date": null,
+        "current_date": null,
+        "message": "No reference snapshot available; cannot claim drift-free."
+      },
+      {
+        "source": "all",
+        "column": "surface_m2",
+        "method": "wasserstein",
+        "threshold": 0.1,
+        "status": "insufficient_history",
+        "drift_score": null,
+        "drift_detected": false,
+        "reference_size": 0,
+        "current_size": 1000,
+        "reference_date": null,
+        "current_date": null,
+        "message": "No reference snapshot available; cannot claim drift-free."
+      },
+      {
+        "source": "all",
+        "column": "price_per_m2",
+        "method": "wasserstein",
+        "threshold": 0.1,
+        "status": "insufficient_history",
+        "drift_score": null,
+        "drift_detected": false,
+        "reference_size": 0,
+        "current_size": 1000,
+        "reference_date": null,
+        "current_date": null,
+        "message": "No reference snapshot available; cannot claim drift-free."
+      }
+    ],
+    "html_path": null,
+    "json_path": "/home/runner/work/_temp/monitoring-report/monitoring.json"
+  }
+}
