@@ -231,6 +231,75 @@ def _write_report(artifact):
     return report
 
 
+def test_refresh_publishes_new_drift_history_for_unchanged_data(frozen, tmp_path):
+    config_path, _ = frozen
+    published = tmp_path / "published"
+    first = pipeline.run_pipeline(config_path=config_path)
+    artifact = tmp_path / "first"
+    refresh.export_current(config_path, first.run_id, artifact)
+    _write_report(artifact)
+    assert refresh.publish_artifact(artifact, published, config_path)
+
+    second = pipeline.run_pipeline(config_path=config_path)
+    artifact = tmp_path / "second"
+    refresh.export_current(config_path, second.run_id, artifact)
+    report = _write_report(artifact)
+    report["drift"].update(
+        status="ok",
+        warning_count=0,
+        results=[
+            {
+                "source": "bienici",
+                "column": "surface_m2",
+                "method": "wasserstein",
+                "status": "ok",
+                "drift_score": 0.0,
+                "threshold": 0.1,
+                "reference_date": "2025-05-01",
+                "current_date": "2025-05-01",
+                "reference_size": 42,
+                "current_size": 42,
+            }
+        ],
+    )
+    path = artifact / refresh.REPORT_JSON
+    path.write_text(json.dumps(report), encoding="utf-8")
+    assert refresh.publish_artifact(artifact, published, config_path)
+    public = json.loads((published / refresh.METADATA).read_bytes())
+    diagnostics = json.loads((published / refresh.REPORT_JSON).read_bytes())
+    assert diagnostics["drift"]["status"] == "ok"
+    assert public["run_id"] == diagnostics["run_id"] == second.run_id
+    assert diagnostics["monitoring"]["run_id"] == second.run_id
+    assert diagnostics["dataset_fingerprint"] == public["dataset_fingerprint"]
+    assert public["dataset_fingerprint"] == fingerprint(
+        (published / refresh.DATASET).read_bytes()
+    )
+
+    report["drift"].update(html_path="temp/drift.html", json_path="temp/drift.json")
+    path.write_text(json.dumps(report), encoding="utf-8")
+    assert not refresh.publish_artifact(artifact, published, config_path)
+    for field, value in (
+        ("drift_score", 0.05),
+        ("threshold", 0.2),
+        ("reference_date", "2025-04-30"),
+        ("reference_size", 44),
+        ("current_size", 43),
+    ):
+        report["drift"]["results"][0][field] = value
+        path.write_text(json.dumps(report), encoding="utf-8")
+        assert refresh.publish_artifact(artifact, published, config_path), field
+
+    report["monitoring"]["checks"][0].update(value=3, threshold=2)
+    path.write_text(json.dumps(report), encoding="utf-8")
+    assert refresh.publish_artifact(artifact, published, config_path)
+    report["status"] = "warning"
+    report["monitoring"].update(status="warning", warning_count=1)
+    report["monitoring"]["checks"][0]["severity"] = "warning"
+    path.write_text(json.dumps(report), encoding="utf-8")
+    assert refresh.publish_artifact(artifact, published, config_path)
+    assert not refresh.publish_artifact(artifact, published, config_path)
+
+
 def test_refresh_exports_current_run_and_skips_equivalent_publication(frozen, tmp_path):
     config_path, _ = frozen
     artifact = tmp_path / "Refresh artifact"
@@ -308,7 +377,9 @@ def test_refresh_rejects_invalid_current_output(frozen, tmp_path, failure):
     assert output.read_bytes() == before
 
 
-@pytest.mark.parametrize("problem", ["missing", "mismatch", "blocking", "fingerprint"])
+@pytest.mark.parametrize(
+    "problem", ["missing", "mismatch", "blocking", "fingerprint", "nested", "check"]
+)
 def test_invalid_report_preserves_last_publication(frozen, tmp_path, problem):
     config_path, _ = frozen
     result = pipeline.run_pipeline(config_path=config_path)
@@ -326,6 +397,10 @@ def test_invalid_report_preserves_last_publication(frozen, tmp_path, problem):
             report["run_id"] = "other"
         elif problem == "blocking":
             report["blocking"] = True
+        elif problem == "nested":
+            report["monitoring"]["run_id"] = "other"
+        elif problem == "check":
+            report["monitoring"]["checks"][0]["severity"] = "blocking"
         else:
             report["dataset_fingerprint"] = "0" * 64
         path.write_text(json.dumps(report), encoding="utf-8")
