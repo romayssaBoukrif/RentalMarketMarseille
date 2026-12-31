@@ -12,6 +12,7 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 from market_overview import render_market_overview
+from monitoring_view import render_monitoring
 from rental_affordability import render_rental_affordability
 from rental_comparisons import render_rental_comparisons
 
@@ -133,6 +134,7 @@ def _navigation() -> str:
         "Market Overview": ":material/dashboard:",
         "Rental Affordability": ":material/account_balance_wallet:",
         "Adjusted Rental Prices": ":material/compare_arrows:",
+        "Monitoring": ":material/monitor_heart:",
     }
     active = st.session_state.setdefault("market_section", "Market Overview")
     st.sidebar.subheader(":primary[:material/apartment:] Marseille Rental Market")
@@ -186,6 +188,8 @@ def main() -> None:
         render_rental_affordability(df)
     elif section == "Adjusted Rental Prices":
         render_rental_comparisons(df, cache_key)
+    elif section == "Monitoring":
+        render_monitoring(metadata_path, metadata)
     else:
         st.caption(
             "This snapshot covers part of Marseille’s rental market. Several advertisements "
