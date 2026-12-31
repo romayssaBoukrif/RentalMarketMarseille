@@ -79,6 +79,17 @@ def _resolve_now(now: datetime | None) -> datetime:
     return now.astimezone(UTC)
 
 
+def _required_sources(metadata: dict[str, Any], settings: MonitoringSettings):
+    excluded = (
+        metadata.get("excluded_sources", ())
+        if metadata.get("mode") == "scheduled"
+        else ()
+    )
+    return tuple(
+        source for source in settings.required_sources if source not in excluded
+    )
+
+
 def check_freshness(
     metadata: dict[str, Any],
     settings: MonitoringSettings,
@@ -94,7 +105,7 @@ def check_freshness(
     sources = metadata.get("sources") or {}
     results: list[CheckResult] = []
 
-    for source in settings.required_sources:
+    for source in _required_sources(metadata, settings):
         info = sources.get(source)
         if not isinstance(info, dict):
             results.append(
@@ -227,7 +238,7 @@ def check_completeness(
     results: list[CheckResult] = []
 
     # 1. Required source presence & minimum per-source rows
-    for source in settings.required_sources:
+    for source in _required_sources(metadata, settings):
         info = sources.get(source)
         if not isinstance(info, dict):
             results.append(

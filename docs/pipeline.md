@@ -14,8 +14,8 @@ uv run pytest tests/test_pipeline.py -v
 
 - `--source frozen` is the default and uses the reference CSVs.
 - `--source scheduled` follows the per-source settings in `config.toml`.
-  Bienici and ParuVendu use authorized live collection. PAP uses its frozen
-  snapshot because Cloudflare challenged the automated browser with HTTP 403.
+  Bienici and ParuVendu use authorized live collection. Cloudflare denied PAP
+  automation with HTTP 403. Scheduled runs skip the collector and historical CSV.
 - `--source live` requests live acquisition for every source and fails unless
   every source is authorized. The current policy denies live PAP acquisition.
 
@@ -97,9 +97,8 @@ requires no Chromium installation.
    `main`, choose `frozen`, and leave **publish** off.
 3. Open the successful run and download **validated-dataset** under **Artifacts**.
    The ZIP contains the Parquet file and its metadata. [GitHub artifact download guide](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts).
-4. Repeat with `scheduled` to test the authorized live sources. Once manual
-   testing succeeds, uncomment `schedule` and its `17 5 * * *` cron line to
-   run daily at 05:17 UTC. Scheduled workflows use the default branch.
+4. The scheduled trigger runs daily at 05:17 UTC on the default branch.
+   The monitoring artifact contains the quality checks and portal drift results.
    [GitHub schedule and dispatch documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows).
 
 The export verifies that both paths in `current.json` belong to the exact run
@@ -111,15 +110,27 @@ keeps its historical acquisition date or records it as unknown.
 
 ## Publish for the dashboard
 
-The future dashboard will read `data/published/marseille_analysis_ready.parquet`
-and `data/published/metadata.json` on `main`. Manual publication requires the
+Streamlit reads `marseille_analysis_ready.parquet`, `metadata.json` and
+`monitoring.json` together under `data/published/`. It verifies the dataset
+fingerprint and matches the report to the run and its timestamps. Missing or
+inconsistent diagnostics are marked unavailable. With no published dataset
+pair, Streamlit follows the local processed pointer and reads only that run's
+report. The date describes the active dataset. Check Actions for the latest attempt.
+
+Monitoring checks the required active portals at their configured thresholds.
+Scheduled exclusions appear separately in metadata. Drift compares each active
+portal with its own reference rows. Without matching samples the report shows
+insufficient history. A drift warning is advisory. Blocking checks stop publication.
+
+Manual publication requires the
 **publish** checkbox. Scheduled publication requires the repository Actions
 variable `PUBLISH_REFRESH_DATASET` to be set explicitly to `true`. With
 publication disabled, the workflow still uploads an artifact.
 
-The publication job validates the artifact and commits both files together.
+The publication job verifies the run IDs, fingerprints and report before
+installing all three files together.
 It skips the commit when the DataFrame, stage counts, duplicate candidate count,
-and per-source mode, acquisition date, row count and fingerprint match the last
+acquisition policy, and per-source mode, acquisition date, row count and fingerprint match the last
 publication. Run IDs, refresh timestamps, and differences in Parquet encoding
 alone do not trigger a commit. The artifact from each run still contains that
 run's metadata.

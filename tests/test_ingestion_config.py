@@ -19,10 +19,13 @@ def test_default_paths_and_data_dir_override(tmp_path, monkeypatch):
     monkeypatch.delenv("DATA_DIR", raising=False)
     defaults = load_ingestion_config(Path("config.toml"))
     assert defaults.default_mode == "frozen"
+    assert defaults.excluded_sources("frozen") == ()
+    assert defaults.active_sources("scheduled") == ("bienici", "paruvendu")
+    assert defaults.excluded_sources("scheduled") == ("pap",)
     assert defaults.frozen_paths["bienici"] == load_config().bienici_path
     assert defaults.scheduled == {
         "bienici": "live",
-        "pap": "frozen",
+        "pap": "excluded",
         "paruvendu": "live",
     }
     assert defaults.live_allowed == {"bienici": True, "pap": False, "paruvendu": True}

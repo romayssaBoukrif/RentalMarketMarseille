@@ -186,15 +186,17 @@ def run_pipeline(
 
         stage = _stage("raw validation")
         validated = validate_raw_batch(
-            acquisition.frames, metadata=acquisition.metadata
+            acquisition.frames,
+            metadata=acquisition.metadata,
+            required_sources=acquisition_settings.active_sources(mode),
         )
         counts["raw_validated"] = sum(map(len, validated.values()))
 
         stage = _stage("integration")
         frame = integrate_sources(
-            validated["bienici"],
-            validated["pap"],
-            validated["paruvendu"],
+            validated.get("bienici"),
+            validated.get("pap"),
+            validated.get("paruvendu"),
             integration_settings,
         )
         counts["integrated"] = len(frame)
@@ -238,6 +240,7 @@ def run_pipeline(
                     "finished_at": acquisition.finished_at,
                     "manifest_path": acquisition.manifest_path,
                 },
+                "excluded_sources": acquisition_settings.excluded_sources(mode),
                 "sources": {
                     key: asdict(value) for key, value in acquisition.metadata.items()
                 },

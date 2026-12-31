@@ -107,6 +107,7 @@ def publish_run(
                 "mode": mode,
                 "started_at": started_at,
                 "finished_at": finished_at,
+                "excluded_sources": settings.excluded_sources(mode),
                 "sources": {source: asdict(item) for source, item in metadata.items()},
             }
             (stage / settings.manifest_name).write_text(

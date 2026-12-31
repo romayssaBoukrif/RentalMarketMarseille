@@ -1,6 +1,6 @@
 # Ingestion and snapshots
 
-`ingest()` returns separate Bienici, PAP and ParuVendu DataFrames with provenance.
+`ingest()` returns one DataFrame per active source with provenance.
 It preserves the source columns and leaves integration, cleaning, validation
 and enrichment to later steps.
 
@@ -16,9 +16,12 @@ for source, frame in result.frames.items():
 |---|---|
 | `frozen` | Default. Read all three configured CSVs locally. |
 | `live` | Request all three collectors. Preflight requires explicit authorization for every source. |
-| `scheduled` | Read a per-source `frozen` or `live` policy from `[ingestion.scheduled]`. A live choice also requires `[ingestion.live_allowed]` to be true for that source. |
+| `scheduled` | Apply each portal's `live`, `frozen` or `excluded` policy. Live collection requires explicit authorization in `[ingestion.live_allowed]`. |
 
-All sources default to frozen and unauthorized for live acquisition. Maintainers
+The scheduled policy collects Bienici and ParuVendu live and skips PAP entirely
+because Cloudflare returned HTTP 403. Only frozen runs use the historical PAP
+CSV under this policy. The manifest and pipeline metadata list deliberate
+omissions in `excluded_sources`. Each active source must succeed. Maintainers
 must verify the source's access conditions before enabling live access.
 ParuVendu raises if a search or selected listing request fails, including
 failures below its consecutive-failure threshold. A collector or storage

@@ -10,7 +10,7 @@ RentalMarketMarseille combines rental listings from three housing portals into a
 - **PAP** — `data/marseille_scraping_outputs/pap.csv`
 - **ParuVendu** — `data/marseille_scraping_outputs/paruvendu.csv`
 
-Frozen acquisition reads these local CSVs. Live acquisition collects current listings from the portals. PAP stays frozen in scheduled runs because Cloudflare returned HTTP 403 with a challenge on automated access. [Ingestion guide](docs/ingestion.md)
+Frozen mode reads all three CSVs offline. Scheduled acquisition collects Bienici and ParuVendu live. It excludes PAP because Cloudflare returned HTTP 403 to the automated collector. The historical PAP CSV remains available in frozen mode. [Ingestion guide](docs/ingestion.md)
 
 ## Installation
 
@@ -43,7 +43,7 @@ ingest → validate → integrate → clean → impute → enrich → validate �
 |---|---|---|
 | Frozen | `uv run python -m rentalmarketmarseille.pipeline --source frozen` | Default. Uses the local CSVs and runs offline. |
 | Live | `uv run python -m rentalmarketmarseille.pipeline --source live` | Requests live collection from all three portals. The current configuration rejects this mode because PAP live access is disabled. |
-| Scheduled | `uv run python -m rentalmarketmarseille.pipeline --source scheduled` | Collects Bienici and ParuVendu live and reads the frozen PAP CSV, as set in [config.toml](config.toml). |
+| Scheduled | `uv run python -m rentalmarketmarseille.pipeline --source scheduled` | Uses the two authorized live sources. PAP is excluded by [config.toml](config.toml). |
 
 Each successful run saves `marseille_analysis_ready.parquet` and `metadata.json` in `data/processed/runs/<run_id>/`. The pipeline replaces `data/processed/current.json` only after both files are ready, so a failed run leaves the last validated dataset accessible.
 
@@ -76,7 +76,8 @@ uv run ruff format --check src/ tests/
 - [`tests.yml`](.github/workflows/tests.yml) runs Ruff and pytest on pushes and pull requests. [CI & team workflow guide](docs/ci.md)
 - [`refresh.yml`](.github/workflows/refresh.yml) installs the locked environment, runs the checks, runs the pipeline, verifies the output, and uploads the Parquet and metadata as the `validated-dataset` artifact.
 - In the [Actions tab](https://github.com/romayssaBoukrif/RentalMarketMarseille/actions), open **Refresh validated dataset → Run workflow** and choose `frozen` or `scheduled`. Open the run and its job steps to read logs, and look under **Artifacts** to download the output.
-- The daily trigger for **05:17 UTC** is commented out. Once enabled, it runs from the default branch. Publication to `data/published/` requires the **publish** input for manual runs or `PUBLISH_REFRESH_DATASET=true` for scheduled runs, and only runs on `main`. [Refresh and publication guide](docs/pipeline.md#run-a-refresh-on-github-actions)
+- Refresh runs daily at **05:17 UTC** and can also start manually. Publication runs only on `main` with the manual **publish** input or `PUBLISH_REFRESH_DATASET=true` for scheduled events. [Publication guide](docs/pipeline.md#publish-for-the-dashboard)
+- Streamlit prefers the validated Parquet and its `metadata.json` in `data/published/`. Monitoring reads the matching `monitoring.json` beside them. When the published pair is absent, the app follows `data/processed/current.json` and looks for a report in that run alone. The refresh workflow records failed attempts in Actions.
 
 ## Output Columns
 

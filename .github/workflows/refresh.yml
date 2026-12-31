@@ -106,9 +106,9 @@ jobs:
           path: ${{ runner.temp }}/monitoring-report
       - name: Verify and prepare stable publication
         run: |
+          cp "${RUNNER_TEMP}/monitoring-report/monitoring.json" "${RUNNER_TEMP}/validated-dataset/monitoring.json"
           uv run python -m rentalmarketmarseille.refresh publish \
             --artifact "${RUNNER_TEMP}/validated-dataset" --output data/published
-          cp "${RUNNER_TEMP}/monitoring-report/monitoring.json" data/published/monitoring.json
       - name: Commit and push changed publication
         shell: bash
         run: |

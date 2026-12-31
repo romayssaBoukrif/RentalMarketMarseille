@@ -40,6 +40,11 @@ def load_report(metadata_path: Path, metadata: dict) -> dict:
     if not run_id or report.get("run_id") != run_id or quality.get("run_id") != run_id:
         raise ValueError("Monitoring report run ID does not match the active dataset.")
 
+    if report.get("dataset_fingerprint") is not None and report[
+        "dataset_fingerprint"
+    ] != metadata.get("dataset_fingerprint"):
+        raise ValueError("Monitoring report dataset fingerprint mismatch.")
+
     # Publication may follow the checks in the refresh workflow.
     finished = utc_timestamp(
         metadata.get("finished_at") or metadata.get("published_at")

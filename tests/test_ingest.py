@@ -116,6 +116,27 @@ def mixed(settings, monkeypatch):
     )
 
 
+def test_scheduled_uses_only_authorized_active_sources(settings, monkeypatch):
+    settings = replace(
+        settings,
+        scheduled={"bienici": "live", "pap": "excluded", "paruvendu": "live"},
+        live_allowed={"bienici": True, "pap": False, "paruvendu": True},
+    )
+    monkeypatch.setattr(ingestion, "load_frozen", Mock(side_effect=AssertionError))
+    for source in ("bienici", "paruvendu"):
+        monkeypatch.setattr(ingestion, f"load_{source}_config", Mock())
+        monkeypatch.setattr(
+            ingestion, f"fetch_{source}", Mock(return_value=pd.DataFrame({"id": [1]}))
+        )
+    result = ingest("scheduled", settings=settings)
+    assert set(result.frames) == set(result.metadata) == {"bienici", "paruvendu"}
+    assert json.loads(result.manifest_path.read_bytes())["excluded_sources"] == ["pap"]
+    ingestion.fetch_pap.assert_not_called()
+    ingestion.load_frozen.assert_not_called()
+    ingestion.fetch_bienici.assert_called_once()
+    ingestion.fetch_paruvendu.assert_called_once()
+
+
 def test_all_live_sources_publish_with_provenance(mixed):
     settings = replace(mixed, live_allowed=dict.fromkeys(mixed.live_allowed, True))
     result = ingest("live", settings=settings)

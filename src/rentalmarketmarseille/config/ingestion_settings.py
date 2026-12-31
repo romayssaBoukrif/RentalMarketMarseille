@@ -49,7 +49,7 @@ class IngestionSettings:
     processed_dir: Path
     manifest_name: str
     default_mode: IngestionMode
-    scheduled: Mapping[Source, SourceMode]
+    scheduled: Mapping[Source, Literal["live", "frozen", "excluded"]]
     live_allowed: Mapping[Source, bool]
     frozen_acquired_on: Mapping[Source, date]
 
@@ -68,12 +68,14 @@ class IngestionSettings:
         for source in SOURCES:
             if type(self.live_allowed[source]) is not bool:
                 raise ValueError(f"live_allowed.{source} must be boolean")
-            if self.scheduled[source] not in SOURCE_MODES:
+            if self.scheduled[source] not in (*SOURCE_MODES, "excluded"):
                 raise ValueError(f"Invalid scheduled mode for {source}")
             if self.scheduled[source] == "live" and not self.live_allowed[source]:
                 raise ValueError(
                     f"Scheduled live acquisition for {source} is unauthorized"
                 )
+        if not self.active_sources("scheduled"):
+            raise ValueError("Scheduled ingestion requires at least one active source")
         for source, acquired_on in self.frozen_acquired_on.items():
             if type(acquired_on) is not date:
                 raise ValueError(
@@ -96,6 +98,15 @@ class IngestionSettings:
             for path in frozen.values()
         ):
             raise ValueError("Raw, processed and frozen locations must be separate")
+
+    def excluded_sources(self, mode: IngestionMode) -> tuple[Source, ...]:
+        if mode != "scheduled":
+            return ()
+        return tuple(s for s in SOURCES if self.scheduled[s] == "excluded")
+
+    def active_sources(self, mode: IngestionMode) -> tuple[Source, ...]:
+        excluded = self.excluded_sources(mode)
+        return tuple(s for s in SOURCES if s not in excluded)
 
 
 def load_ingestion_config(path: Path | None = None) -> IngestionSettings:

@@ -4,6 +4,7 @@ import argparse
 import json
 import logging
 import shutil
+from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -14,6 +15,7 @@ import pandas as pd
 from .config import load_config, load_enrichment_config, load_ingestion_config
 from .config.ingestion_settings import SOURCES, IngestionMode
 from .pipeline import _CURRENT, _output_names, _write_json, run_pipeline
+from .publication import REPORT_JSON, load_report
 from .snapshots import _publish_directory, fingerprint
 from .validation import validate_analysis_ready
 
@@ -38,18 +40,24 @@ def _read_metadata(path: Path) -> dict:
     return metadata
 
 
-def _install_pair(destination: Path, content: bytes, metadata: dict) -> None:
+def _install_artifact(
+    destination: Path, content: bytes, metadata: dict, report: dict | None = None
+) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
+    allowed = {DATASET, METADATA}
+    if report is not None:
+        allowed.add(REPORT_JSON)
     if destination.is_symlink() or (
-        destination.exists()
-        and {file.name for file in destination.iterdir()} - {DATASET, METADATA}
+        destination.exists() and {file.name for file in destination.iterdir()} - allowed
     ):
-        raise ValueError("Destination must be reserved for the two published files")
+        raise ValueError("Destination must be reserved for publication files")
     with TemporaryDirectory(prefix=".refresh-", dir=destination.parent) as temp:
         stage = Path(temp) / "dataset"
         stage.mkdir()
         (stage / DATASET).write_bytes(content)
         _write_json(stage / METADATA, metadata)
+        if report is not None:
+            _write_json(stage / REPORT_JSON, report)
 
         backup = destination.with_name(f".{destination.name}-{uuid4().hex}")
         if destination.exists():
@@ -94,21 +102,52 @@ def export_current(config_path: Path, run_id: str, destination: Path) -> None:
     content, _ = _read_pair(dataset, metadata)
     metadata["dataset_path"] = DATASET
     metadata["ingestion"].pop("manifest_path")
-    for source in SOURCES:
-        metadata["sources"][source].pop("snapshot_path")
-    _install_pair(destination, content, metadata)
+    for info in metadata["sources"].values():
+        info.pop("snapshot_path")
+    _install_artifact(destination, content, metadata)
 
 
 def _provenance(metadata: dict) -> tuple:
+    excluded = set(metadata.get("excluded_sources", []))
+    if excluded and metadata["mode"] != "scheduled":
+        raise ValueError("Only scheduled runs can exclude sources")
+    active = set(SOURCES) - excluded
+    if (
+        not active
+        or not excluded.issubset(SOURCES)
+        or active != set(metadata["sources"])
+    ):
+        raise ValueError(
+            "Artifact sources do not match the recorded acquisition policy"
+        )
     source_fields = ("mode", "acquired_on", "row_count", "fingerprint")
     return (
+        metadata["mode"],
+        sorted(excluded),
         metadata["row_counts"],
         metadata["cross_source_duplicate_candidates"],
         tuple(
             tuple(metadata["sources"][source][field] for field in source_fields)
-            for source in SOURCES
+            for source in sorted(active)
         ),
     )
+
+
+def _verified_report(directory: Path, metadata: dict) -> dict:
+    report = load_report(directory / METADATA, metadata)
+    quality = report["monitoring"]
+    if (
+        report.get("blocking") is not False
+        or report.get("status") not in ("ok", "warning")
+        or report["status"] != quality.get("status")
+        or quality.get("blocking_count") != 0
+        or not quality["checks"]
+        or any(c.get("severity") not in ("ok", "warning") for c in quality["checks"])
+    ):
+        raise ValueError("Monitoring did not authorize publication")
+    if report.get("dataset_fingerprint") != metadata["dataset_fingerprint"]:
+        raise ValueError("Missing or inconsistent monitoring fingerprint")
+    return report
 
 
 def publish_artifact(
@@ -122,7 +161,13 @@ def publish_artifact(
     validate_analysis_ready(
         frame, load_config(config_path), load_enrichment_config(config_path)
     )
+    settings = load_ingestion_config(config_path)
+    if set(metadata["sources"]) != set(settings.active_sources(metadata["mode"])):
+        raise ValueError(
+            "Artifact is missing an active source or includes an excluded one"
+        )
     provenance = _provenance(metadata)
+    report = _verified_report(artifact, metadata)
     if (destination / METADATA).is_file() and (destination / DATASET).is_file():
         existing = _read_metadata(destination / METADATA)
         if existing["dataset_path"] != DATASET:
@@ -131,8 +176,14 @@ def publish_artifact(
             )
         _, previous_frame = _read_pair(destination / DATASET, existing)
         if provenance == _provenance(existing) and frame.equals(previous_frame):
-            return False
-    _install_pair(destination, content, metadata)
+            try:
+                _verified_report(destination, existing)
+            except (TypeError, ValueError):
+                pass  # Repair an incomplete legacy publication with the validated run.
+            else:
+                return False
+    metadata["published_at"] = datetime.now(UTC).isoformat()
+    _install_artifact(destination, content, metadata, report)
     return True
 
 
