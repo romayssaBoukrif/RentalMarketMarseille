@@ -150,10 +150,33 @@ def _verified_report(directory: Path, metadata: dict) -> dict:
     return report
 
 
+def _monitoring_results(report: dict) -> tuple[dict, dict]:
+    """Compare verified outcomes independently of run identity and output paths."""
+    quality = report["monitoring"].copy()
+    drift = report["drift"].copy()
+    for section, entries, field in (
+        (quality, "checks", "name"),
+        (drift, "results", "column"),
+    ):
+        for key in (
+            "run_id",
+            "execution_id",
+            "checked_at",
+            "generated_at",
+            "html_path",
+            "json_path",
+        ):
+            section.pop(key, None)
+        section[entries] = sorted(
+            section[entries], key=lambda item: (item.get("source") or "", item[field])
+        )
+    return quality, drift
+
+
 def publish_artifact(
     artifact: Path, destination: Path, config_path: Path | None = None
 ) -> bool:
-    """Install a verified artifact when the data or meaningful provenance changes."""
+    """Install a verified artifact when data, provenance or monitoring changes."""
     metadata = _read_metadata(artifact / METADATA)
     if metadata["dataset_path"] != DATASET:
         raise ValueError("Artifact metadata must use the published dataset filename")
@@ -177,11 +200,12 @@ def publish_artifact(
         _, previous_frame = _read_pair(destination / DATASET, existing)
         if provenance == _provenance(existing) and frame.equals(previous_frame):
             try:
-                _verified_report(destination, existing)
+                previous_report = _verified_report(destination, existing)
             except (TypeError, ValueError):
                 pass  # Repair an incomplete legacy publication with the validated run.
             else:
-                return False
+                if _monitoring_results(report) == _monitoring_results(previous_report):
+                    return False
     metadata["published_at"] = datetime.now(UTC).isoformat()
     _install_artifact(destination, content, metadata, report)
     return True
