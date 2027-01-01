@@ -127,13 +127,50 @@ Manual publication requires the
 variable `PUBLISH_REFRESH_DATASET` to be set explicitly to `true`. With
 publication disabled, the workflow still uploads an artifact.
 
-The publication job verifies the run IDs, fingerprints and report before
-installing all three files together.
-It skips the commit when the DataFrame, stage counts, duplicate candidate count,
-acquisition policy, and per-source mode, acquisition date, row count and fingerprint match the last
-publication. Run IDs, refresh timestamps, and differences in Parquet encoding
-alone do not trigger a commit. The artifact from each run still contains that
-run's metadata.
+The validated artifact includes `raw/metadata.json` and the original CSV bytes.
+Frozen runs include all three portals. Scheduled runs include Bienici and
+ParuVendu and record PAP in `excluded_sources`. Export reads the frozen files
+verified at ingestion or the live snapshots from that ingestion run. It fails
+if the inputs have changed. No collector runs during export or publication.
+
+The publication job verifies the dataset, report and raw files before
+replacing the entire directory. It checks SHA-256, CSV row counts, source
+policy, snapshot IDs and run IDs. Changes in raw bytes, acquisition dates,
+validated rows, meaningful provenance or monitoring results trigger an update.
+New execution IDs, processing timestamps and Parquet layout alone do not.
+The next valid run upgrades a publication that lacks raw files.
+
+Export stops before artifact upload if it detects possible credentials, email
+addresses or French phone numbers. Review flagged inputs locally. The check is
+heuristic and can miss sensitive content. Only use inputs cleared for distribution.
+Redacting a published copy would invalidate its fingerprint.
+
+## Recover a historical input
+
+Find the publication commit and extract the complete snapshot outside the
+working tree. Replace `<commit>` with the selected hash.
+
+```sh
+git log --oneline -- data/published/metadata.json
+git archive --format=zip --output=../rental-snapshot.zip <commit> data/published/
+```
+
+After extraction, compare the pipeline `run_id` and `dataset_fingerprint` in
+both metadata files. Verify a CSV with the existing loader:
+
+```python
+from pathlib import Path
+from rentalmarketmarseille.ingest import load_frozen
+
+raw = Path("../rental-snapshot/data/published/raw")
+frame, info = load_frozen("bienici", raw / "bienici.csv", manifest_path=raw / "metadata.json")
+print(info.snapshot_id, info.acquired_on, info.fingerprint, len(frame))
+```
+
+The manifest lists the ingestion run, active sources, acquisition dates when
+known, SHA-256 and row counts. Git retains prior versions when the next
+publication replaces the files, including deletions. Older commits without
+`raw/` have no guaranteed recoverable input snapshot.
 
 If a stage fails, later steps stop and the previous dashboard dataset stays in
 place. Acquisitions honor each collector's pagination rules and fail on access

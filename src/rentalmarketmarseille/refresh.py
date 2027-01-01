@@ -3,6 +3,7 @@
 import argparse
 import json
 import logging
+import re
 import shutil
 from datetime import UTC, datetime
 from io import BytesIO
@@ -13,7 +14,13 @@ from uuid import UUID, uuid4
 import pandas as pd
 
 from .config import load_config, load_enrichment_config, load_ingestion_config
-from .config.ingestion_settings import SOURCES, IngestionMode
+from .config.ingestion_settings import (
+    INGESTION_MODES,
+    SOURCES,
+    IngestionMode,
+    IngestionSettings,
+)
+from .ingest import _read_csv
 from .pipeline import _CURRENT, _output_names, _write_json, run_pipeline
 from .publication import REPORT_JSON, load_report
 from .snapshots import _publish_directory, fingerprint
@@ -21,6 +28,110 @@ from .validation import validate_analysis_ready
 
 DATASET = "marseille_analysis_ready.parquet"
 METADATA = "metadata.json"
+RAW = "raw"
+RAW_FILES = {METADATA, *(f"{site}.csv" for site in SOURCES)}
+PRIVATE_DATA = re.compile(
+    rb"[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?<!\d)(?:\+33[ .-]?[1-9]|0[1-9])(?:[ .-]?\d{2}){4}(?!\d)"
+    rb"|://[^/:\s]+:[^/\s]+@|bearer\s+\S+|(?:password|access_token|api[_-]?key|secret|authorization|signature|sessionid)[\"']?\s*[:=]",
+    re.IGNORECASE,
+)
+
+
+def _raw_manifest(metadata: dict) -> dict:
+    return {
+        "version": 1,
+        "status": "success",
+        "run_id": metadata["run_id"],
+        "ingestion_run_id": metadata["ingestion"]["run_id"],
+        "dataset_fingerprint": metadata["dataset_fingerprint"],
+        "mode": metadata["mode"],
+        "excluded_sources": metadata["excluded_sources"],
+        "sources": metadata["sources"],
+    }
+
+
+def _read_raw(
+    metadata: dict, settings: IngestionSettings, directory: Path | None = None
+) -> dict[str, bytes]:
+    """Verify the original inputs at export or the portable copies at publication."""
+    mode, ingestion = metadata["mode"], metadata["ingestion"]
+    run_id = ingestion["run_id"]
+    active = settings.active_sources(mode)
+    if (
+        mode not in INGESTION_MODES
+        or UUID(run_id).hex != run_id
+        or ingestion["mode"] != mode
+        or set(metadata["sources"]) != set(active)
+        or metadata["excluded_sources"] != list(settings.excluded_sources(mode))
+    ):
+        raise ValueError("Invalid ingestion identity or acquisition policy")
+
+    if directory is not None:
+        expected = {METADATA, *(f"{site}.csv" for site in active)}
+        if (
+            directory.is_symlink()
+            or not directory.is_dir()
+            or {p.name for p in directory.iterdir()} != expected
+            or any(p.is_symlink() or not p.is_file() for p in directory.iterdir())
+        ):
+            raise ValueError("Missing or unexpected raw snapshot files")
+        if _read_metadata(directory / METADATA) != _raw_manifest(metadata):
+            raise ValueError("Raw manifest does not match the dataset metadata")
+    elif any(info["mode"] == "live" for info in metadata["sources"].values()):
+        path = settings.raw_dir / run_id / settings.manifest_name
+        manifest = _read_metadata(path)
+        if (
+            not ingestion.get("manifest_path")
+            or Path(ingestion["manifest_path"]) != path
+            or path.resolve() != path
+            or manifest["sources"] != metadata["sources"]
+            or manifest["excluded_sources"] != metadata["excluded_sources"]
+            or manifest["run_id"] != run_id
+            or manifest["mode"] != mode
+        ):
+            raise ValueError("Ingestion manifest does not match this run")
+
+    raw = {}
+    for site in active:
+        entry = metadata["sources"][site]
+        policy = settings.scheduled[site] if mode == "scheduled" else mode
+        name = f"{site}.csv"
+        if policy == "live":
+            path = settings.raw_dir / run_id / name
+            snapshot = f"{run_id}:{site}"
+        else:
+            path = settings.frozen_paths[site]
+            snapshot = f"frozen:{site}:{entry['fingerprint']}"
+        if (
+            entry["source"] != site
+            or entry["status"] != "success"
+            or entry["mode"] != policy
+            or entry["run_id"] != run_id
+            or entry["snapshot_id"] != snapshot
+        ):
+            raise ValueError(f"{site}: inconsistent snapshot provenance")
+        if directory is not None:
+            path = directory / name
+        elif Path(entry["snapshot_path"]) != path or path.resolve() != path:
+            raise ValueError(f"{site}: unexpected snapshot path")
+        if not path.is_file():
+            raise ValueError(f"{site}: missing raw snapshot")
+        content = path.read_bytes()
+        if fingerprint(content) != entry["fingerprint"]:
+            raise ValueError(f"{site}: raw snapshot fingerprint mismatch")
+        if PRIVATE_DATA.search(content):
+            raise ValueError(
+                f"{site}: possible contact details or credentials in raw snapshot"
+            )
+        if len(_read_csv(content, entry["csv_null"])) != entry["row_count"]:
+            raise ValueError(f"{site}: raw snapshot row count mismatch")
+        raw[name] = content
+    if (
+        sum(info["row_count"] for info in metadata["sources"].values())
+        != metadata["row_counts"]["raw"]
+    ):
+        raise ValueError("Raw row count mismatch")
+    return raw
 
 
 def _read_pair(dataset: Path, metadata: dict) -> tuple[bytes, pd.DataFrame]:
@@ -41,21 +152,38 @@ def _read_metadata(path: Path) -> dict:
 
 
 def _install_artifact(
-    destination: Path, content: bytes, metadata: dict, report: dict | None = None
+    destination: Path,
+    content: bytes,
+    metadata: dict,
+    raw: dict[str, bytes],
+    report: dict | None = None,
 ) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
-    allowed = {DATASET, METADATA}
+    allowed = {DATASET, METADATA, RAW}
     if report is not None:
         allowed.add(REPORT_JSON)
     if destination.is_symlink() or (
         destination.exists() and {file.name for file in destination.iterdir()} - allowed
     ):
         raise ValueError("Destination must be reserved for publication files")
+    previous_raw = destination / RAW
+    if previous_raw.is_symlink() or (
+        previous_raw.exists()
+        and any(
+            p.name not in RAW_FILES or p.is_symlink() or not p.is_file()
+            for p in previous_raw.iterdir()
+        )
+    ):
+        raise ValueError("Unexpected files in the raw publication directory")
     with TemporaryDirectory(prefix=".refresh-", dir=destination.parent) as temp:
         stage = Path(temp) / "dataset"
         stage.mkdir()
         (stage / DATASET).write_bytes(content)
         _write_json(stage / METADATA, metadata)
+        (stage / RAW).mkdir()
+        for name, payload in raw.items():
+            (stage / RAW / name).write_bytes(payload)
+        _write_json(stage / RAW / METADATA, _raw_manifest(metadata))
         if report is not None:
             _write_json(stage / REPORT_JSON, report)
 
@@ -64,7 +192,7 @@ def _install_artifact(
             _publish_directory(destination, backup)
         try:
             _publish_directory(stage, destination)
-        except OSError:
+        except BaseException:
             if backup.exists():
                 _publish_directory(backup, destination)
             raise
@@ -100,11 +228,12 @@ def export_current(config_path: Path, run_id: str, destination: Path) -> None:
     ):
         raise ValueError("Metadata does not identify the current dataset")
     content, _ = _read_pair(dataset, metadata)
+    raw = _read_raw(metadata, settings)
     metadata["dataset_path"] = DATASET
     metadata["ingestion"].pop("manifest_path")
     for info in metadata["sources"].values():
         info.pop("snapshot_path")
-    _install_artifact(destination, content, metadata)
+    _install_artifact(destination, content, metadata, raw)
 
 
 def _provenance(metadata: dict) -> tuple:
@@ -120,7 +249,7 @@ def _provenance(metadata: dict) -> tuple:
         raise ValueError(
             "Artifact sources do not match the recorded acquisition policy"
         )
-    source_fields = ("mode", "acquired_on", "row_count", "fingerprint")
+    source_fields = ("mode", "acquired_on", "row_count", "fingerprint", "csv_null")
     return (
         metadata["mode"],
         sorted(excluded),
@@ -185,10 +314,7 @@ def publish_artifact(
         frame, load_config(config_path), load_enrichment_config(config_path)
     )
     settings = load_ingestion_config(config_path)
-    if set(metadata["sources"]) != set(settings.active_sources(metadata["mode"])):
-        raise ValueError(
-            "Artifact is missing an active source or includes an excluded one"
-        )
+    raw = _read_raw(metadata, settings, artifact / RAW)
     provenance = _provenance(metadata)
     report = _verified_report(artifact, metadata)
     if (destination / METADATA).is_file() and (destination / DATASET).is_file():
@@ -200,14 +326,15 @@ def publish_artifact(
         _, previous_frame = _read_pair(destination / DATASET, existing)
         if provenance == _provenance(existing) and frame.equals(previous_frame):
             try:
+                _read_raw(existing, settings, destination / RAW)
                 previous_report = _verified_report(destination, existing)
-            except (TypeError, ValueError):
+            except (OSError, TypeError, ValueError):
                 pass  # Repair an incomplete legacy publication with the validated run.
             else:
                 if _monitoring_results(report) == _monitoring_results(previous_report):
                     return False
     metadata["published_at"] = datetime.now(UTC).isoformat()
-    _install_artifact(destination, content, metadata, report)
+    _install_artifact(destination, content, metadata, raw, report)
     return True
 
 

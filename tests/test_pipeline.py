@@ -140,6 +140,12 @@ def test_scheduled_two_source_pipeline_and_failed_refresh(
     path, settings = frozen
     before = pipeline.run_pipeline("frozen", config_path=path)
     assert set(before.source_metadata) == set(settings.frozen_paths)
+    previous = tmp_path / "previous"
+    published = tmp_path / "published"
+    refresh.export_current(path, before.run_id, previous)
+    _write_report(previous)
+    assert refresh.publish_artifact(previous, published, path)
+    assert (published / "raw" / "pap.csv").is_file()
     text = path.read_text(encoding="utf-8").replace(
         'pap = "frozen"', 'pap = "excluded"'
     )
@@ -166,8 +172,26 @@ def test_scheduled_two_source_pipeline_and_failed_refresh(
     metadata = json.loads((artifact / refresh.METADATA).read_bytes())
     assert metadata["excluded_sources"] == ["pap"]
     assert set(metadata["sources"]) == {"bienici", "paruvendu"}
+    raw = artifact / "raw"
+    assert {p.name for p in raw.iterdir()} == {
+        "bienici.csv",
+        "paruvendu.csv",
+        refresh.METADATA,
+    }
+    for site, info in result.source_metadata.items():
+        assert (raw / f"{site}.csv").read_bytes() == info.snapshot_path.read_bytes()
+    assert json.loads((raw / refresh.METADATA).read_bytes())["excluded_sources"] == [
+        "pap"
+    ]
     _write_report(artifact)
-    assert refresh.publish_artifact(artifact, tmp_path / "published", path)
+    assert refresh.publish_artifact(artifact, published, path)
+    assert _publication_files(raw) == _publication_files(published / "raw")
+    assert not (published / "raw" / "pap.csv").exists()
+    initial = _publication_files(published)
+    (raw / "pap.csv").write_bytes((previous / "raw" / "pap.csv").read_bytes())
+    with pytest.raises(ValueError, match="unexpected"):
+        refresh.publish_artifact(artifact, published, path)
+    assert _publication_files(published) == initial
     pointer = result.current_path.read_bytes()
     for site in ("bienici", "paruvendu"):
         monkeypatch.setattr(
@@ -203,6 +227,14 @@ def test_cli_binds_report_to_verified_dataset(frozen, tmp_path):
     (artifact / refresh.DATASET).write_bytes(b"changed")
     with pytest.raises(ValueError, match="fingerprint"):
         run_cli(artifact, artifact, config_path=config_path)
+
+
+def _publication_files(folder):
+    return {
+        file.relative_to(folder).as_posix(): file.read_bytes()
+        for file in folder.rglob("*")
+        if file.is_file()
+    }
 
 
 def _write_report(artifact):
@@ -300,6 +332,114 @@ def test_refresh_publishes_new_drift_history_for_unchanged_data(frozen, tmp_path
     assert not refresh.publish_artifact(artifact, published, config_path)
 
 
+def test_frozen_archive_is_byte_exact_and_upgrades_legacy_publications(
+    frozen, tmp_path
+):
+    config_path, settings = frozen
+    artifact, published = tmp_path / "artifact", tmp_path / "published"
+    result = pipeline.run_pipeline(config_path=config_path)
+    refresh.export_current(config_path, result.run_id, artifact)
+    _write_report(artifact)
+    assert refresh.publish_artifact(artifact, published, config_path)
+    metadata = json.loads((published / refresh.METADATA).read_bytes())
+    raw = published / "raw"
+    manifest = json.loads((raw / refresh.METADATA).read_bytes())
+    assert manifest["run_id"] == result.run_id
+    assert manifest["dataset_fingerprint"] == fingerprint(
+        (published / refresh.DATASET).read_bytes()
+    )
+    assert manifest["ingestion_run_id"] == metadata["ingestion"]["run_id"]
+    assert manifest["excluded_sources"] == []
+    assert manifest["sources"] == metadata["sources"]
+    assert all("snapshot_path" not in source for source in manifest["sources"].values())
+    for site, file in settings.frozen_paths.items():
+        snapshot = raw / f"{site}.csv"
+        assert snapshot.read_bytes() == file.read_bytes()
+        info = manifest["sources"][site]
+        assert info["fingerprint"] == fingerprint(snapshot.read_bytes())
+        assert info["row_count"] == 1
+        _, replay = load_frozen(site, snapshot, manifest_path=raw / refresh.METADATA)
+        assert replay.snapshot_id == info["snapshot_id"]
+    assert not refresh.publish_artifact(artifact, published, config_path)
+    raw.rename(tmp_path / "archived")
+    assert refresh.publish_artifact(artifact, published, config_path)
+    assert _publication_files(raw) == _publication_files(artifact / "raw")
+    assert not refresh.publish_artifact(artifact, published, config_path)
+
+
+@pytest.mark.parametrize(
+    "problem", ["missing", "corrupt", "rows", "other_run", "unexpected"]
+)
+def test_invalid_raw_snapshot_preserves_publication(frozen, tmp_path, problem):
+    config_path, _ = frozen
+    artifact, published = tmp_path / "artifact", tmp_path / "published"
+    result = pipeline.run_pipeline(config_path=config_path)
+    refresh.export_current(config_path, result.run_id, artifact)
+    _write_report(artifact)
+    refresh.publish_artifact(artifact, published, config_path)
+    before = _publication_files(published)
+    raw = artifact / "raw"
+    file = raw / "pap.csv"
+    if problem == "missing":
+        file.unlink()
+    elif problem == "corrupt":
+        file.write_bytes(file.read_bytes() + b"\n")
+    elif problem == "unexpected":
+        (raw / "config.live.local.toml").write_text("unexpected", encoding="utf-8")
+    else:
+        manifest = json.loads((raw / refresh.METADATA).read_bytes())
+        if problem == "other_run":
+            manifest["run_id"] = "0" * 32
+        else:
+            manifest["sources"]["pap"]["row_count"] += 1
+            metadata = json.loads((artifact / refresh.METADATA).read_bytes())
+            metadata["sources"] = manifest["sources"]
+            (artifact / refresh.METADATA).write_text(
+                json.dumps(metadata), encoding="utf-8"
+            )
+        (raw / refresh.METADATA).write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ValueError):
+        refresh.publish_artifact(artifact, published, config_path)
+    assert before == _publication_files(published)
+
+
+def test_raw_bytes_can_change_without_changing_final_rows(frozen, tmp_path):
+    path, settings = frozen
+    published = tmp_path / "published"
+    first = pipeline.run_pipeline(config_path=path)
+    artifact = tmp_path / "first"
+    refresh.export_current(path, first.run_id, artifact)
+    _write_report(artifact)
+    refresh.publish_artifact(artifact, published, path)
+    file = settings.frozen_paths["pap"]
+    file.write_bytes(b"\xef\xbb\xbf" + file.read_bytes())
+    with pytest.raises(ValueError, match="fingerprint"):
+        refresh.export_current(path, first.run_id, tmp_path / "obsolete")
+    second = pipeline.run_pipeline(config_path=path)
+    pd.testing.assert_frame_equal(first.frame, second.frame)
+    artifact = tmp_path / "second"
+    refresh.export_current(path, second.run_id, artifact)
+    _write_report(artifact)
+    assert refresh.publish_artifact(artifact, published, path)
+    assert (published / "raw" / "pap.csv").read_bytes() == file.read_bytes()
+
+
+@pytest.mark.parametrize(
+    "sensitive", ["contact@example.org", "06 11 22 33 44", "api_key=example"]
+)
+def test_sensitive_csv_is_not_exported(frozen, tmp_path, sensitive):
+    config_path, settings = frozen
+    file = settings.frozen_paths["pap"]
+    frame = pd.read_csv(file)
+    frame["raw_text"] = sensitive
+    frame.to_csv(file, index=False)
+    result = pipeline.run_pipeline(config_path=config_path)
+    artifact = tmp_path / "artifact"
+    with pytest.raises(ValueError, match="credentials"):
+        refresh.export_current(config_path, result.run_id, artifact)
+    assert not artifact.exists()
+
+
 def test_refresh_exports_current_run_and_skips_equivalent_publication(frozen, tmp_path):
     config_path, _ = frozen
     artifact = tmp_path / "Refresh artifact"
@@ -331,6 +471,10 @@ def test_refresh_exports_current_run_and_skips_equivalent_publication(frozen, tm
     second.frame.to_parquet(artifact_dataset, compression="gzip", index=False)
     updated = json.loads(artifact_metadata.read_bytes())
     updated["dataset_fingerprint"] = fingerprint(artifact_dataset.read_bytes())
+    raw_metadata = artifact / "raw" / refresh.METADATA
+    raw_manifest = json.loads(raw_metadata.read_bytes())
+    raw_manifest["dataset_fingerprint"] = updated["dataset_fingerprint"]
+    raw_metadata.write_text(json.dumps(raw_manifest), encoding="utf-8")
     artifact_metadata.write_text(json.dumps(updated), encoding="utf-8")
     assert updated["dataset_fingerprint"] != public["dataset_fingerprint"]
     _write_report(artifact)
@@ -343,6 +487,8 @@ def test_refresh_exports_current_run_and_skips_equivalent_publication(frozen, tm
 
     updated["sources"]["pap"]["acquired_on"] = "2025-06-01"
     artifact_metadata.write_text(json.dumps(updated), encoding="utf-8")
+    raw_manifest["sources"] = updated["sources"]
+    raw_metadata.write_text(json.dumps(raw_manifest), encoding="utf-8")
     _write_report(artifact)
     assert refresh.publish_artifact(artifact, published, config_path)
     assert json.loads(metadata.read_bytes())["run_id"] == second.run_id
@@ -387,8 +533,16 @@ def test_invalid_report_preserves_last_publication(frozen, tmp_path, problem):
     refresh.export_current(config_path, result.run_id, artifact)
     report = _write_report(artifact)
     refresh.publish_artifact(artifact, published, config_path)
-    before = {path.name: path.read_bytes() for path in published.iterdir()}
-    assert set(before) == {refresh.DATASET, refresh.METADATA, refresh.REPORT_JSON}
+    before = _publication_files(published)
+    assert set(before) == {
+        refresh.DATASET,
+        refresh.METADATA,
+        refresh.REPORT_JSON,
+        "raw/metadata.json",
+        "raw/bienici.csv",
+        "raw/pap.csv",
+        "raw/paruvendu.csv",
+    }
     path = artifact / refresh.REPORT_JSON
     if problem == "missing":
         path.unlink()
@@ -406,10 +560,10 @@ def test_invalid_report_preserves_last_publication(frozen, tmp_path, problem):
         path.write_text(json.dumps(report), encoding="utf-8")
     with pytest.raises(ValueError):
         refresh.publish_artifact(artifact, published, config_path)
-    assert {path.name: path.read_bytes() for path in published.iterdir()} == before
+    assert _publication_files(published) == before
 
 
-def test_refresh_preserves_previous_pair_when_install_fails(
+def test_refresh_preserves_previous_publication_when_install_fails(
     frozen, tmp_path, monkeypatch
 ):
     config_path, _ = frozen
@@ -418,12 +572,16 @@ def test_refresh_preserves_previous_pair_when_install_fails(
     refresh.export_current(config_path, result.run_id, artifact)
     _write_report(artifact)
     refresh.publish_artifact(artifact, published, config_path)
-    before = {path.name: path.read_bytes() for path in published.iterdir()}
+    before = _publication_files(published)
 
     artifact_metadata = artifact / refresh.METADATA
     metadata = json.loads(artifact_metadata.read_bytes())
     metadata["sources"]["pap"]["acquired_on"] = "2025-06-01"
     artifact_metadata.write_text(json.dumps(metadata), encoding="utf-8")
+    raw_metadata = artifact / "raw" / refresh.METADATA
+    raw_manifest = json.loads(raw_metadata.read_bytes())
+    raw_manifest["sources"] = metadata["sources"]
+    raw_metadata.write_text(json.dumps(raw_manifest), encoding="utf-8")
     install = refresh._publish_directory
 
     def reject_staged_install(stage, destination):
@@ -434,7 +592,7 @@ def test_refresh_preserves_previous_pair_when_install_fails(
     monkeypatch.setattr(refresh, "_publish_directory", reject_staged_install)
     with pytest.raises(OSError, match="install failed"):
         refresh.publish_artifact(artifact, published, config_path)
-    assert {path.name: path.read_bytes() for path in published.iterdir()} == before
+    assert _publication_files(published) == before
 
 
 def test_orchestration_uses_validated_frames_and_one_config(frozen, monkeypatch):

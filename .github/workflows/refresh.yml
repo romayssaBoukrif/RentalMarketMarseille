@@ -73,6 +73,7 @@ jobs:
           path: |
             ${{ runner.temp }}/validated-dataset/marseille_analysis_ready.parquet
             ${{ runner.temp }}/validated-dataset/metadata.json
+            ${{ runner.temp }}/validated-dataset/raw/
           if-no-files-found: error
 
   publish:
@@ -112,7 +113,7 @@ jobs:
       - name: Commit and push changed publication
         shell: bash
         run: |
-          git add -- data/published/marseille_analysis_ready.parquet data/published/metadata.json data/published/monitoring.json
+          git add -A -- data/published/marseille_analysis_ready.parquet data/published/metadata.json data/published/monitoring.json data/published/raw/
           if git diff --cached --quiet --exit-code; then
             echo 'Publication is unchanged.'
             exit 0
@@ -120,5 +121,5 @@ jobs:
           git -c user.name='github-actions[bot]' \
             -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -m 'Refresh validated Marseille dataset' -- \
-            data/published/marseille_analysis_ready.parquet data/published/metadata.json data/published/monitoring.json
+            data/published/marseille_analysis_ready.parquet data/published/metadata.json data/published/monitoring.json data/published/raw/
           git push origin HEAD:refs/heads/main

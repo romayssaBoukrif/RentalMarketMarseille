@@ -29,6 +29,12 @@ data/interim/
 !/data/published/marseille_analysis_ready.parquet
 !/data/published/metadata.json
 !/data/published/monitoring.json
+!/data/published/raw/
+/data/published/raw/*
+!/data/published/raw/metadata.json
+!/data/published/raw/bienici.csv
+!/data/published/raw/pap.csv
+!/data/published/raw/paruvendu.csv
 mlruns/
 mlflow.db
 *.sqlite
